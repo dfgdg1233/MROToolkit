@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 
 using MROToolkit.Desktop.Resources;
+using MROToolkit.Plugins;
 namespace MROToolkit.Desktop;
 
 public partial class MainWindow
@@ -483,6 +484,18 @@ public partial class MainWindow
     /// <summary>超过 TTL 未被打开的页面释放视觉树与字段；TTL 内保留以保住滚动/展开状态。首页常驻。</summary>
     private void ReleasePageView(string page)
     {
+        if (page.StartsWith("plugin:", StringComparison.Ordinal))
+        {
+            string pluginId = page.Substring("plugin:".Length);
+            PluginControlHost.Content = null;
+            if (_pluginViews.TryGetValue(pluginId, out FrameworkElement? pluginView))
+            {
+                _pluginViews.Remove(pluginId);
+                (pluginView as IDisposable)?.Dispose();
+            }
+            PluginManager.NotifyViewReleased(pluginId);
+            return;
+        }
         switch (page)
         {
             case "screen":

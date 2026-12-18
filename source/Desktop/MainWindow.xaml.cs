@@ -14,6 +14,7 @@ using MROToolkit;
 using MROToolkit.Display;
 using MROToolkit.Desktop.Services;
 using MROToolkit.Desktop.Resources;
+using MROToolkit.Plugins;
 using Microsoft.Win32;
 namespace MROToolkit.Desktop;
 
@@ -121,6 +122,8 @@ public partial class MainWindow : Window
     private readonly List<DispatcherTimer> _lightCardApplyTimers = new();
     private Window? _inlineLightEditorWindow;
     private readonly List<LightEditorWindow> _inlineLightEditors = new();
+    private readonly Dictionary<string, FrameworkElement> _pluginViews = new();
+    private readonly List<Button> _pluginNavButtons = new();
 
     internal MainWindow(OriginalStyleWindow? owner = null, BackendProbe? probe = null)
     {
@@ -128,6 +131,8 @@ public partial class MainWindow : Window
         EcTakeoverInteraction.Attach(ControlPages);
         EcTakeoverInteraction.AttachBadge(this, EcReadOnlyBadge);
         UpdateNavItems();
+        PluginManager.PluginsLoaded += OnPluginsLoaded;
+        BuildPluginNav();
         MROToolkit.Desktop.Services.WindowWorkAreaPolicy.ClampOnLoaded(this);
         EnsureHomeView();
         _owner = owner;
@@ -196,6 +201,11 @@ public partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            PluginManager.PluginsLoaded -= OnPluginsLoaded;
+            foreach (string key in _pluginViews.Keys.ToList())
+            {
+                ReleasePageView(key);
+            }
             _sensorTimer.Stop();
             _perfTimer.Stop();
             _pageEvictionTimer.Stop();
@@ -1108,10 +1118,48 @@ public partial class MainWindow : Window
         SwitchesHost.Content = _switchesView;
     }
 
+    private void OnPluginsLoaded()
+    {
+        Dispatcher.BeginInvoke(new Action(BuildPluginNav));
+    }
+
+    private void BuildPluginNav()
+    {
+        PluginNavHost.Children.Clear();
+        _pluginNavButtons.Clear();
+        foreach (IPlugin plugin in PluginManager.Plugins)
+        {
+            Button button = new Button
+            {
+                Content = plugin.NavTitle,
+                Tag = "plugin:" + plugin.Id,
+                Style = (Style)FindResource("NavButton")
+            };
+            button.Click += Nav_Click;
+            PluginNavHost.Children.Add(button);
+            _pluginNavButtons.Add(button);
+        }
+    }
+
+    private void EnsurePluginView(string pluginId)
+    {
+        if (_pluginViews.ContainsKey(pluginId))
+        {
+            return;
+        }
+        FrameworkElement? view = PluginManager.CreateView(pluginId);
+        if (view != null)
+        {
+            _pluginViews[pluginId] = view;
+        }
+    }
+
     private void ApplyPage(string page)
     {
         _activePage = page;
         _pageLastAccess[page] = Environment.TickCount64;
+        string? pluginId = page.StartsWith("plugin:", StringComparison.Ordinal) ? page.Substring("plugin:".Length) : null;
+        if (pluginId != null) EnsurePluginView(pluginId);
         if (page == "home") EnsureHomeView();
         else if (page == "screen")
         {
@@ -1137,7 +1185,10 @@ public partial class MainWindow : Window
         CustomHost.Visibility = page == "custom" ? Visibility.Visible : Visibility.Collapsed;
         FanHost.Visibility = page == "fan" ? Visibility.Visible : Visibility.Collapsed;
         SwitchesHost.Visibility = page == "switches" ? Visibility.Visible : Visibility.Collapsed;
-        Button[] navs = { NavHome, NavScreen, NavLighting, NavCustom, NavFan, NavSwitches };
+        PluginControlHost.Content = pluginId != null && _pluginViews.TryGetValue(pluginId, out FrameworkElement? pluginView) ? pluginView : null;
+        PluginControlHost.Visibility = pluginId == null ? Visibility.Collapsed : Visibility.Visible;
+        List<Button> navs = new() { NavHome, NavScreen, NavLighting, NavCustom, NavFan, NavSwitches };
+        navs.AddRange(_pluginNavButtons);
         foreach (Button nav in navs)
         {
             bool active = string.Equals(nav.Tag as string, page, StringComparison.Ordinal);
@@ -1154,6 +1205,10 @@ public partial class MainWindow : Window
             "switches" => WpfStrings.NavSwitches_Content,
             _ => WpfStrings.PageStatusReady
         };
+        if (pluginId != null)
+        {
+            StatusText.Text = _pluginNavButtons.FirstOrDefault(b => string.Equals(b.Tag as string, page, StringComparison.Ordinal))?.Content?.ToString() ?? pluginId;
+        }
     }
 
     private void EnsureWideSilentTurboButton(bool visible)

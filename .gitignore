@@ -168,7 +168,7 @@ _*
 _baseline-*/
 diagnostics/
 rebuild/
-plugins/
+/plugins/
 dsh-image-gen/
 archive/
 _upstream/

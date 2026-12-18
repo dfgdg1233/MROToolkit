@@ -167,6 +167,7 @@
                         <Button x:Name="NavCustom" Tag="custom" Style="{StaticResource NavButton}" Click="Nav_Click" />
                         <Button x:Name="NavFan" Tag="fan" Style="{StaticResource NavButton}" Click="Nav_Click" />
                         <Button x:Name="NavSwitches" Content="{x:Static loc:WpfStrings.NavSwitches_Content}" Tag="switches" Style="{StaticResource NavButton}" Click="Nav_Click" />
+                        <StackPanel x:Name="PluginNavHost" />
                         <Border Height="1" Background="{DynamicResource CardBorderBrush}" Margin="6,12,6,10" />
                         <Button x:Name="NavDockOverlay" Tag="悬浮窗" Style="{StaticResource NavButton}" Click="WideDock_Click">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8A7;" FontFamily="Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="{x:Static loc:WpfStrings.MainWindow_Text_4}" VerticalAlignment="Center" /></StackPanel>
@@ -210,6 +211,9 @@
 
                     <!-- 更多开关：按需加载 -->
                     <ContentControl x:Name="SwitchesHost" Visibility="Collapsed" />
+
+                    <!-- 插件页面 -->
+                    <ContentControl x:Name="PluginControlHost" Visibility="Collapsed" />
                 </Grid>
             </Grid>
 

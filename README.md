@@ -4,6 +4,8 @@
 
 **中文** · [English](README.en.md)
 
+> **Fork 说明**：本 fork 增加了通用插件宿主与 `CCXEnhanced` 插件发行包。插件安装、宿主改动与限制见 [release/README.md](release/README.md)。
+
 **MROToolkit（MRT）** 是一款免费开源的 Windows 笔记本控制工具，面向机械革命及部分兼容机型。你可以在同一个窗口里切换性能模式、调整风扇曲线、管理充电上限，也可以在游戏时用悬浮窗查看温度、功耗和风扇转速。
 
 [下载与版本记录](https://github.com/xmsjx/MROToolkit/releases) · [机型兼容性](#机型兼容性) · [反馈问题](https://github.com/xmsjx/MROToolkit/issues) · [从源码构建](#从源码构建)

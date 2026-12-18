@@ -8,6 +8,8 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using System.Threading.Tasks;
 
+using MROToolkit.Plugins;
+
 namespace MROToolkit.Desktop;
 
 public partial class App : Application
@@ -377,6 +379,14 @@ public partial class App : Application
             window.Top = -20000;
         }
         window.Show();
+        try
+        {
+            PluginManager.Initialize(window);
+        }
+        catch (Exception ex)
+        {
+            Logger.WriteLine("[plugin] 初始化失败：" + ex.Message);
+        }
         if (!hiddenCreate) window.PositionCompactAtTaskbar();
         // ⭐ task-23：后端连接后的 P0 启动恢复（限充核对/风扇启动清理/CPU 自动应用/无界曲线）
         MROToolkit.Desktop.Services.StartupRecoveryService.Schedule();
@@ -483,6 +493,13 @@ public partial class App : Application
 
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
     {
+        try
+        {
+            PluginManager.Shutdown();
+        }
+        catch
+        {
+        }
         HandBackHidKeyboardToFirmware("SessionEnding/关机或重启");
         base.OnSessionEnding(e);
         if (!e.Cancel)
@@ -513,6 +530,14 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        try
+        {
+            PluginManager.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            Logger.WriteLine("[plugin] 关闭失败：" + ex.Message);
+        }
         MROToolkit.Desktop.Services.BackgroundEfficiency.Update(true);
         if (_intelVoltagePreview)
         {

@@ -1,3 +1,5 @@
+using System;
+
 using MROToolkit.Contracts;
 
 namespace MROToolkit.Desktop.Services;
@@ -8,6 +10,19 @@ namespace MROToolkit.Desktop.Services;
 /// </summary>
 internal static class CpuTuningService
 {
+    internal static event Action? Changed;
+
+    private static void RaiseChanged()
+    {
+        try
+        {
+            Changed?.Invoke();
+        }
+        catch
+        {
+        }
+    }
+
     internal const int IntelVoltageMinMv = MROToolkit.Hardware.RuntimeCpuTuning.IntelVoltageMinMv;
     internal const int IntelVoltageMaxMv = MROToolkit.Hardware.RuntimeCpuTuning.IntelVoltageMaxMv;
     internal static bool IsIntel => MROToolkit.Hardware.RuntimeCpuTuning.IsIntel();
@@ -60,22 +75,38 @@ internal static class CpuTuningService
     internal static int? LoadSavedAllCore() => MROToolkit.Hardware.RuntimeCpuTuning.LoadSavedAllCore();
 
     /// <summary>保存逐核与全核偏移。</summary>
-    internal static void SaveSettings(IReadOnlyList<int> perCore, int allCore) =>
+    internal static void SaveSettings(IReadOnlyList<int> perCore, int allCore)
+    {
         MROToolkit.Hardware.RuntimeCpuTuning.SaveSettings(perCore, allCore);
+        RaiseChanged();
+    }
 
     /// <summary>逐核自动跟随开关。</summary>
     internal static void SetAutoApply(bool enabled) => MROToolkit.Hardware.RuntimeCpuTuning.SetAutoApply(enabled);
 
     /// <summary>下发逐核偏移。</summary>
-    internal static CpuTuningResult ApplyPerCore(IReadOnlyList<int> margins) =>
-        MROToolkit.Hardware.RuntimeCpuTuning.Instance.ApplyPerCore(margins);
+    internal static CpuTuningResult ApplyPerCore(IReadOnlyList<int> margins)
+    {
+        CpuTuningResult result = MROToolkit.Hardware.RuntimeCpuTuning.Instance.ApplyPerCore(margins);
+        RaiseChanged();
+        return result;
+    }
 
     /// <summary>下发单个可调项。</summary>
-    internal static CpuTuningResult Apply(string id, decimal value) =>
-        MROToolkit.Hardware.RuntimeCpuTuning.Instance.Apply(id, value);
+    internal static CpuTuningResult Apply(string id, decimal value)
+    {
+        CpuTuningResult result = MROToolkit.Hardware.RuntimeCpuTuning.Instance.Apply(id, value);
+        RaiseChanged();
+        return result;
+    }
 
     /// <summary>恢复全部默认。</summary>
-    internal static CpuTuningResult ResetAll() => MROToolkit.Hardware.RuntimeCpuTuning.Instance.ResetAll();
+    internal static CpuTuningResult ResetAll()
+    {
+        CpuTuningResult result = MROToolkit.Hardware.RuntimeCpuTuning.Instance.ResetAll();
+        RaiseChanged();
+        return result;
+    }
 
     /// <summary>FMax 可写范围。</summary>
     internal static decimal FMaxMinimum => MROToolkit.Hardware.RuntimeCpuTuning.FMaxMinimum;
