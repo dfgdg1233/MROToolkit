@@ -9,10 +9,10 @@ using MROToolkit.Desktop.Resources;
 namespace MROToolkit.Desktop.Services;
 
 /// <summary>
-/// 开机灯光重放：把本机**磁盘上记得的**「效果 + 开关 + 亮度」重新下发一次。
-/// <para>⭐ 固件重启会把自己的默认灯效盖回来（与用户上次的选择无关）⇒ 只能由本机记住并重放。</para>
-/// <para>⛔ 用户从未在本机保存过灯光（磁盘无标记/无 .cfg）⇒ 什么都不下发，硬件状态可能来自官方控制台。</para>
-/// <para>⭐ 跳过规则（本机 2026-11-19 要求）：能力位**自动判定不支持**的通道、以及用户在设置里**强制隐藏**的通道，
+/// 开机灯光重放：把当前设备磁盘上记得的「效果 + 开关 + 亮度」重新下发一次。
+/// <para> 固件重启会把自己的默认灯效盖回来（与用户上次的选择无关）⇒ 只能由当前设备记住并重放。</para>
+/// <para> 用户从未在当前设备保存过灯光（磁盘无标记/无 .cfg）⇒ 什么都不下发，硬件状态可能来自官方控制台。</para>
+/// <para> 跳过规则（当前设备 要求）：能力位自动判定不支持的通道、以及用户在设置里强制隐藏的通道，
 /// 既不记忆也不重放 —— 否则会给不存在的灯带/Logo 发帧，或者把用户故意藏起来的通道又点亮。</para>
 /// </summary>
 internal static class LightingStartupRestore
@@ -103,6 +103,11 @@ internal static class LightingStartupRestore
             }
             await RestoreKeyboardAsync(hw).ConfigureAwait(false);
             if (WpfBackend.IsLightingTemporarilySuspended || IsLightOffOnBatteryNow()) return;
+            if (!await WaitForGcuLightbarReadyAsync(hw).ConfigureAwait(false))
+            {
+                Logger.WriteError("[light-restore] GCU 灯带尚未初始化（占位状态）⇒ 本次跳过灯带与联动灯效重放");
+                return;
+            }
             bool sharedLightbar = IsSamePhysicalLightbar(hw);
             await RestoreChannelAsync(hw, LightbarTopic, FeatureId.Lightbar, StripUiKey, WpfStrings.LightChannelLightbar).ConfigureAwait(false);
             if (!sharedLightbar)
@@ -117,6 +122,33 @@ internal static class LightingStartupRestore
     }
 
     internal static bool SharesLightbar => IsSamePhysicalLightbar(WpfBackend.HwOrProgram);
+
+    /// <summary>
+    /// 等待 GCU 完成灯带初始化。GCU 正在初始化时会先返回 type=Normal 的占位状态；
+    /// 此时不继续重放，避免向尚未创建的灯带对象下发效果。
+    /// 如果后端完全没有灯带状态上报能力，则保持原有行为直接继续。
+    /// </summary>
+    private static async Task<bool> WaitForGcuLightbarReadyAsync(MechrevoHw hw)
+    {
+        if (!hw.IsGcuConnected || FeatureGate.Get(FeatureId.Lightbar, hw).Channel != BackendChannel.Gcu)
+        {
+            return true;
+        }
+        int placeholderAttempts = 0;
+        for (int attempt = 0; attempt < 40; attempt++)
+        {
+            if (hw.HasResolvedLightbarType)
+            {
+                return true;
+            }
+            if (hw.LightbarStatusPlaceholderSeen && ++placeholderAttempts >= 15)
+            {
+                return false;
+            }
+            await Task.Delay(100).ConfigureAwait(false);
+        }
+        return true;
+    }
 
     private static bool IsSamePhysicalLightbar(MechrevoHw? hw)
     {
@@ -174,7 +206,7 @@ internal static class LightingStartupRestore
         {
             // 白光键盘只有 1~2 档亮度，不能拿单区/RGB 那套（效果 + 0~4 档 + 颜色）去重放，
             // 否则会把颜色通道和亮度字节一起写坏，白光反而点不亮。
-            int whiteLevel = Math.Clamp(saved.Light <= 0 ? 2 : saved.Light, 1, 2);
+            int whiteLevel = saved.Light <= 0 || saved.Light >= 3 ? 2 : 1;
             bool whiteOk = MROToolkit.Hardware.EcKeyboardLight.TryApply(saved.PowerOn, whiteLevel);
             Logger.WriteError("[light-restore] 白光键盘按保存设置重放" + (whiteOk ? "成功" : "失败（不重试）")
                 + "（档位=" + whiteLevel + " 电源=" + (saved.PowerOn ? "开" : "关") + "）");
@@ -182,7 +214,7 @@ internal static class LightingStartupRestore
         }
         if (KeyboardChannelPolicy.IsHidKeyboard(hw))
         {
-            // ⭐ 只发帧不会把背光点起来：固件键盘电源还关着的时候，灯要等手动拨一次开关才亮。
+            //  只发帧不会把背光点起来：固件键盘电源还关着的时候，灯要等手动拨一次开关才亮。
             //    重放前按保存态先补一次电源，走与手动开关同一条路；NUC/UMI 键盘链路不动。
             if (!independentHid && hw.IsNucUmiFamily != true)
             {
@@ -210,20 +242,20 @@ internal static class LightingStartupRestore
                 + " 电源=" + (saved.PowerOn ? "开" : "关") + "）");
             return;
         }
-        // ⭐ 固件重启后「读回来的开关态」不可信（常常恒 false）⇒ 按保存态**无条件重发一次**；
+        //  固件重启后「读回来的开关态」不可信（常常恒 false）⇒ 按保存态无条件重发一次；
         //   不再像旧版那样 hw.KeyboardPower == saved.PowerOn 就跳过（实测反馈的「点了没反应/效果丢失」就出在这）。
         bool ok;
-        // ⭐ EC 单区键盘：关灯要连同颜色通道一起清，只写亮度字节会留下“灯还亮着”的颜色。
+        //  EC 单区键盘：关灯要连同颜色通道一起清，只写亮度字节会留下“灯还亮着”的颜色。
         //   开机时灯控还没初始化完（Active 可能还是 false），这里先按单区判据把通道路径定下来，
         //   保证记住的是“关”时启动也真的把灯关掉。
         bool singleZoneKeyboard = NucKeyboardLighting.IsSingleZone();
-        if (singleZoneKeyboard && !GcuEcKeyboard.Active)
+        if (singleZoneKeyboard && !TongfangEcKeyboard.Active)
         {
-            GcuEcKeyboard.MarkActive();
+            TongfangEcKeyboard.MarkActive();
         }
-        if (GcuEcKeyboard.Active)
+        if (TongfangEcKeyboard.Active)
         {
-            ok = GcuEcKeyboard.ApplyFromSettings(saved.Effect, saved.PowerOn, WpfBackend.MapPercentToLevel(saved.RestoreBrightnessPercent));
+            ok = TongfangEcKeyboard.ApplyFromSettings(saved.Effect, saved.PowerOn, WpfBackend.MapPercentToLevel(saved.RestoreBrightnessPercent));
         }
         else if (EcKeyboardLight.IsChannelAvailable())
         {
@@ -295,9 +327,9 @@ internal static class LightingStartupRestore
     {
         try
         {
-            if (hw.IsNucUmiFamily && string.Equals(topic, LightbarTopic, StringComparison.Ordinal))
+            if (hw.UsesUmiLightbar && string.Equals(topic, LightbarTopic, StringComparison.Ordinal))
             {
-                // UMI 灯带：本机 EC/固件写 + 回读，先开关再效果（与 BackendProbe 同一顺序）。
+                // NUC X15 专用灯带：当前设备 EC/固件写 + 回读，先开关再效果（与 BackendProbe 同一顺序）。
                 bool powerOk = UmiLightbar.SetPower(saved.PowerOn);
                 if (powerOk && saved.PowerOn)
                 {

@@ -27,7 +27,7 @@ internal sealed record BackendDeclaration(
 /// 第二层「路由」：有序声明式规则表，首条命中即选后端；未命中落到兜底规则。
 /// <para>规则只读 <see cref="MachineIdentity" />，不做后端探测、不“试一个失败再换一个”。</para>
 /// <para>新增机型/后端 = 加一条规则、一个事实或一个能力声明，不改控制流。</para>
-/// <para>⭐ 2026-10-27（task-41 机型分流审计）：按设计文档
+/// <para> （ 机型分流审计）：按设计文档
 /// <c>docs/notes/后端匹配-声明式架构-设计-20261020.md</c> 补齐
 /// <b>LegacyMifs 规则</b>（原表只有 Baolongda / Gcu，无 GCU 的老接口机型会被声明成 GCU），
 /// 并把 <c>gen</c> 规则收紧为「代际 + 已装 GCU」（代际本身不能证明 GCU 通路存在）。</para>
@@ -44,13 +44,20 @@ internal static class BackendRouter
 		GcuGenerationSupported,
 		MifsLegacyCompatible,
 		TongfangFamily,
-		// ── 运行期可用性事实：同一张表在"能连上"的情况下才选得到对应后端 ──
+		// 同方控制模式（TongfangEC / TongfangGCU）策略事实：GCU 规则与 TongfangEc 接管只看这两个事实，
+		// 不再直接复用大类 TongfangFamily（大类含 Intel NUC/UMI 等固定 TongfangEC 的机型）。
+		TongfangGcuSupported,
+		TongfangControlScope,
+		//  运行期可用性事实：同一张表在"能连上"的情况下才选得到对应后端
 		GcuReachable,
 		NucLocalReady,
 		XingyaoLocalReady,
 		Xingyao14Family,
 		BaolongdaT14Family,
 		WujieIp3,
+		WujieLnlFamily,
+		EmdoorEwmiFamily,
+		Wujie16ProFamily,
 		Tongfang1020Family,
 		Tongfang1020EcReady,
 		EcLocalAvailable
@@ -79,7 +86,7 @@ internal static class BackendRouter
 				hw.IsGcuConnected,
 				hw.NucLocalReady,
 				hw.XingyaoLocalReady,
-				GcuEcMode.IsEcMode);
+				TongfangControlModeService.IsEcMode);
 		}
 	}
 
@@ -90,6 +97,10 @@ internal static class BackendRouter
 	/// <summary>内置规则表（顺序 = 优先级；首条命中即选中）。</summary>
 	private static readonly RuleSpec[] BuiltInRules =
 	{
+		new RuleSpec(14, "Wujie 16 Pro (OEM WMI) -> Wujie16ProWmi", MechrevoBackendKind.Wujie16ProWmi,
+			new[] { new RuleCondition(RouteFact.Wujie16ProFamily) }),
+		new RuleSpec(13, "Wujie LNL Emdoor EWMI -> EmdoorEwmi", MechrevoBackendKind.EmdoorEwmi,
+			new[] { new RuleCondition(RouteFact.WujieLnlFamily), new RuleCondition(RouteFact.EmdoorEwmiFamily) }),
         new RuleSpec(10, "ARN39 family -> Ip3Wmi", MechrevoBackendKind.Ip3Wmi,
             new[] { new RuleCondition(RouteFact.WujieIp3) }),
         // ① 板号白名单是硬机型证据（宝龙达不是同方系，GCU 装了也不参与判定）。
@@ -102,33 +113,36 @@ internal static class BackendRouter
         //     板号不在 MRID6 白名单，但 WMI 类在就按宝龙达通道控制，不走 GCU。
         new RuleSpec(9, "Baolongda T14* series (WMI mailbox) -> Baolongda", MechrevoBackendKind.Baolongda,
             new[] { new RuleCondition(RouteFact.BaolongdaT14Family), new RuleCondition(RouteFact.MifsLegacyCompatible) }),
-        // ⛔ 不再给 T14 兜到同方 EC：两支模具的 EC 地址表完全不同，按同方地址写会落到别的寄存器上。
+        //  不再给 T14 兜到同方 EC：两支模具的 EC 地址表完全不同，按同方地址写会落到别的寄存器上。
         //    WMI 信箱不成立就让后面的规则自然不命中，界面如实显示未就绪，绝不切到错的通道。
         // ③ 同方系：代际佐证 + 服务已装 + 载荷真的在 + GCU 确实连得上，才走 GCU 控制模式。
         // Explicit local NUC/UMI route precedes GCU candidates.
         new RuleSpec(5, "NUC/UMI local -> NucUmiLocal", MechrevoBackendKind.NucUmiLocal, new[] { new RuleCondition(RouteFact.NucLocalReady) }),
+        new RuleSpec(12, "Wujie LNL (Tongfang, non-Emdoor) -> TongfangEc (read-only)", MechrevoBackendKind.TongfangEc,
+            new[] { new RuleCondition(RouteFact.WujieLnlFamily), new RuleCondition(RouteFact.EmdoorEwmiFamily, false),
+                new RuleCondition(RouteFact.TongfangFamily) }),
         // 10/16/20 系按 EC 项目号与 ACPIDriver 证据直接走本地同方 EC。
         new RuleSpec(11, "Tongfang 10/16/20 family -> TongfangEc", MechrevoBackendKind.TongfangEc,
             new[] { new RuleCondition(RouteFact.TongfangFamily), new RuleCondition(RouteFact.Tongfang1020Family) }),
-        new RuleSpec(3, "gpu gen 30/40/50 && GCU service installed && payload present && GCU reachable -> Gcu", MechrevoBackendKind.Gcu,
-            new[] { new RuleCondition(RouteFact.TongfangFamily), new RuleCondition(RouteFact.Tongfang1020Family, false),
+        new RuleSpec(3, "gpu gen 30/40/50 && GCU supported && service installed && payload present && GCU reachable -> Gcu", MechrevoBackendKind.Gcu,
+            new[] { new RuleCondition(RouteFact.TongfangGcuSupported),
                 new RuleCondition(RouteFact.GcuServiceInstalled), new RuleCondition(RouteFact.GcuPayloadPresent),
                 new RuleCondition(RouteFact.GcuGenerationSupported), new RuleCondition(RouteFact.GcuReachable) }),
         // ④ 同方系：服务 + 载荷 + 连得上（代际未知也走这一条）。
-        new RuleSpec(4, "GCU service installed && payload present && GCU reachable -> Gcu", MechrevoBackendKind.Gcu,
-            new[] { new RuleCondition(RouteFact.TongfangFamily), new RuleCondition(RouteFact.Tongfang1020Family, false),
+        new RuleSpec(4, "GCU supported && service installed && payload present && GCU reachable -> Gcu", MechrevoBackendKind.Gcu,
+            new[] { new RuleCondition(RouteFact.TongfangGcuSupported),
                 new RuleCondition(RouteFact.GcuServiceInstalled), new RuleCondition(RouteFact.GcuPayloadPresent),
                 new RuleCondition(RouteFact.GcuReachable) }),
 		// ⑥ 同方系：GCU 不可达 + 已选 EC 直连 ⇒ 本地 ACPI/EC 接管（EC-only）。
-        new RuleSpec(6, "Tongfang family && GCU unreachable && EC mode selected -> TongfangEc", MechrevoBackendKind.TongfangEc,
-			new[] { new RuleCondition(RouteFact.TongfangFamily), new RuleCondition(RouteFact.Tongfang1020Family, false),
+        new RuleSpec(6, "Tongfang control scope && GCU unreachable && TongfangEC selected -> TongfangEc", MechrevoBackendKind.TongfangEc,
+			new[] { new RuleCondition(RouteFact.TongfangControlScope),
 				new RuleCondition(RouteFact.GcuReachable, false), new RuleCondition(RouteFact.EcLocalAvailable) }),
         // ⑦ 老同方接口：MICommonInterface(legacy GUID) 且未装 GCU。
         new RuleSpec(7, "MICommonInterface(legacy GUID) && no GCU service -> LegacyMifs", MechrevoBackendKind.LegacyMifs,
             new[] { new RuleCondition(RouteFact.TongfangFamily), new RuleCondition(RouteFact.MifsLegacyCompatible), new RuleCondition(RouteFact.GcuServiceInstalled, false) }),
-        // ⑧ 同方系（声明判据）：装没装 GCU 都归同方通道。
-        new RuleSpec(8, "Tongfang family -> Gcu（无 GCU 时由本地 EC 接管）", MechrevoBackendKind.Gcu,
-            new[] { new RuleCondition(RouteFact.TongfangFamily) })
+        // ⑧ 同方系（声明判据）：支持 TongfangGCU 的机型装没装 GCU 都归同方通道。
+        new RuleSpec(8, "TongfangGCU supported -> Gcu（无 GCU 时由本地 EC 接管）", MechrevoBackendKind.Gcu,
+            new[] { new RuleCondition(RouteFact.TongfangGcuSupported) })
 	};
 	/// <summary>当前生效规则表（可被 <see cref="ReloadRulesIfChanged" /> 原子替换）。</summary>
 	private static BackendRuleStore.RuleTable _table = BackendRuleStore.Load(BuiltInRules, MechrevoBackendKind.None);
@@ -183,15 +197,22 @@ internal static class BackendRouter
 	// 后端能力声明（第 3 步）：事实需求 + 支持的机型类别
 	private static readonly BackendDeclaration[] Declarations =
 	{
+		new BackendDeclaration(MechrevoBackendKind.EmdoorEwmi, "Emdoor EWMI",
+			new[] { "wujieLnlFamily", "emdoorEwmiFamily" },
+			identity => identity.WujieLnlFamily && identity.EmdoorEwmiFamily,
+			"无界 Lunar Lake 亿道 EWMI 本地 WMI 控制"),
+		new BackendDeclaration(MechrevoBackendKind.Wujie16ProWmi, "Wujie16ProWmi",
+			new[] { "wujie16ProFamily" },
+			identity => identity.Wujie16ProFamily,
+			"无界 16 Pro：OEM WMI 三档性能模式（SetOemPowerSwitch），不走同方 GCU/EC"),
 		new BackendDeclaration(MechrevoBackendKind.Baolongda, "宝龙达（MRID6 / T14 系列）",
 			new[] { "board(product)", "boardWhitelist", "baolongdaT14Family" },
 			identity => identity.BaolongdaWhitelisted || identity.BaolongdaT14Family,
 			"板号白名单 MRID6 / MRID6-* 与 T14 模具（WUJIE14 / T14x）都走宝龙达 WMI；无 GCU"),
 		new BackendDeclaration(MechrevoBackendKind.Gcu, "GCU",
 			new[] { "gcuServiceInstalled", "gpuGeneration" },
-			identity => identity.TongfangFamily && !identity.Tongfang1020Family && !identity.BaolongdaWhitelisted
-				&& !identity.BaolongdaT14Family && !identity.Xingyao14Family && !identity.IsIntelNuc,
-			"仅同方机型可走 GCU；已声明本地后端的机型除外"),
+			identity => TongfangControlModeService.IsGcuSupported(identity),
+			"仅支持 TongfangGCU 控制模式的同方机型可走 GCU；10/16/20 系与 Intel NUC/UMI 固定 TongfangEC"),
 		new BackendDeclaration(MechrevoBackendKind.LegacyMifs, "LegacyMifs",
 			new[] { "mifsClass" },
 			identity => !identity.WujieIp3 && !identity.BaolongdaWhitelisted && identity.MifsLegacyCompatible && !identity.GcuServiceInstalled,
@@ -216,13 +237,13 @@ internal static class BackendRouter
 	/// <summary>兜底后端（默认 GCU；配置文件只允许与内置一致）。</summary>
 	private static MechrevoBackendKind Fallback => Table.Fallback;
 
-	// ⭐ 运行期最近一次路由结果（供 [gate] 机型分类日志 / 诊断包 / ActiveRoute 对比复用同一份事实）。
+	//  运行期最近一次路由结果（供 [gate] 机型分类日志 / 诊断包 / ActiveRoute 对比复用同一份事实）。
 	private static BackendRouteDecision? _lastDecision;
 	private static MachineIdentity? _cachedMachineIdentity;
 	private static readonly object _identityGate = new object();
 
 	/// <summary>
-	/// ⭐ 本进程最近一次路由结果（未路由过 = null）。
+	///  本进程最近一次路由结果（未路由过 = null）。
 	/// <para>日志、诊断包、<see cref="MechrevoHw.RouteDeclarationMatchesActual" /> 都读它，
 	/// 保证「运行判定」与「诊断重算」用的是同一份 <see cref="MachineIdentity" /> 实例（设计文档 §3.4）。</para>
 	/// </summary>
@@ -352,6 +373,8 @@ internal static class BackendRouter
 			RouteFact.GcuGenerationSupported => IsGcuGeneration(identity.GpuGeneration),
 			RouteFact.MifsLegacyCompatible => identity.MifsLegacyCompatible,
 			RouteFact.TongfangFamily => identity.TongfangFamily,
+			RouteFact.TongfangGcuSupported => TongfangControlModeService.IsGcuSupported(identity),
+			RouteFact.TongfangControlScope => TongfangControlModeService.IsTongfangEcModeScope(identity),
 			// 声明层（未提供可用性）按"会连上"处理，运行层按真实连接证据；NUC/星耀/EC 只在运行层成立。
 			RouteFact.GcuReachable => availability == null || av.GcuReachable,
 			RouteFact.NucLocalReady => identity.ProcessorVendor == CpuVendorKind.Intel
@@ -360,6 +383,9 @@ internal static class BackendRouter
 			RouteFact.Xingyao14Family => identity.Xingyao14Family,
 			RouteFact.BaolongdaT14Family => identity.BaolongdaT14Family,
 			RouteFact.WujieIp3 => identity.WujieIp3,
+			RouteFact.WujieLnlFamily => identity.WujieLnlFamily,
+			RouteFact.EmdoorEwmiFamily => identity.EmdoorEwmiFamily,
+			RouteFact.Wujie16ProFamily => identity.Wujie16ProFamily,
 			RouteFact.Tongfang1020Family => identity.Tongfang1020Family,
 			RouteFact.Tongfang1020EcReady => identity.Tongfang1020EcReady,
 			RouteFact.EcLocalAvailable => av.EcLocalAvailable,
@@ -381,8 +407,8 @@ internal static class BackendRouter
 	}
 
 	/// <summary>
-	/// 只读可视化：逐条规则列出**每个条件的实际取值**、是否命中（★ = 最终采用）、以及兜底后端。
-	/// <para>⛔ 只读：不路由、不探测、不写任何东西；诊断包与 UI 只读页共用这一份文本。</para>
+	/// 只读可视化：逐条规则列出每个条件的实际取值、是否命中（ = 最终采用）、以及兜底后端。
+	/// <para> 只读：不路由、不探测、不写任何东西；诊断包与 UI 只读页共用这一份文本。</para>
 	/// </summary>
 	internal static string Explain(MachineIdentity identity, RouteAvailability availability = null, bool includeGcuFacts = true)
 	{
@@ -428,17 +454,26 @@ internal static class BackendRouter
 	internal static BackendRouteDecision DecideAndLog()
 	{
 		ReloadRulesIfChanged();
-		bool ecMode = GcuEcMode.IsEcMode;
+		bool ecMode = TongfangControlModeService.IsEcMode;
 		RouteAvailability availability = RouteAvailability.None with
 		{
 			GcuReachable = !ecMode,
 			EcLocalAvailable = ecMode
 		};
 		MachineIdentity identity = CurrentIdentity;
-		if (identity.Tongfang1020Family && !identity.Tongfang1020EcReady
-			&& AcpiDriverEc.TryReadByte(TongfangEcEvidence.ProjectIdRegister, out byte projectId))
+		if (identity.Tongfang1020Family && !identity.Tongfang1020EcReady)
 		{
-			identity = identity with { TongfangEcProjectId = projectId };
+			bool okProject = AcpiDriverEc.TryReadByte(TongfangEcEvidence.ProjectIdRegister, out byte projectId);
+			if ((!okProject || projectId == 0x00 || projectId == 0xFF)
+				&& TongfangWmiEc.TryReadByte((ushort)TongfangEcEvidence.ProjectIdRegister, out byte wmiProjectId))
+			{
+				projectId = wmiProjectId;
+				okProject = true;
+			}
+			if (okProject && MachineIdentity.IsTongfang1020ProjectId(projectId))
+			{
+				identity = identity with { TongfangEcProjectId = projectId };
+			}
 		}
 		BackendRouteDecision decision = Decide(identity, availability);
 		System.Threading.Volatile.Write(ref _lastDecision, decision);
@@ -448,7 +483,7 @@ internal static class BackendRouter
 		// 同方机没装 GCU：只记日志，不在这里静默切 EC ——
 		// 改由界面弹一次「导入 GCU / 改用 EC」让用户选，选完才落模式（见 GcuStartupChoice）。
 		if (decision.Backend == MechrevoBackendKind.Gcu
-			&& decision.Identity.TongfangFamily
+			&& TongfangControlModeService.IsGcuSupported(decision.Identity)
 			&& !decision.Identity.GcuServiceInstalled
 			&& !GcuWarmup.IsActive)
 		{
@@ -467,6 +502,8 @@ internal static class BackendRouter
 			MechrevoBackendKind.LegacyMifs => BackendRoute.LegacyMifs,
 			MechrevoBackendKind.TongfangEc => BackendRoute.AcpiEc,
 			MechrevoBackendKind.Ip3Wmi => BackendRoute.Ip3Wmi,
+			MechrevoBackendKind.EmdoorEwmi => BackendRoute.EmdoorEwmi,
+			MechrevoBackendKind.Wujie16ProWmi => BackendRoute.Wujie16ProWmi,
 			_ => BackendRoute.None
 		};
 	}
@@ -479,10 +516,10 @@ internal static class BackendRouter
 	}
 
 	/// <summary>
-	/// ⭐ 离线自测（只读、零硬件）：用合成 <see cref="MachineIdentity" /> 跑规则矩阵，断言
+	///  离线自测（只读、零硬件）：用合成 <see cref="MachineIdentity" /> 跑规则矩阵，断言
 	/// 每条设计规则（含新增 LegacyMifs / 代际收紧 / 兜底）都命中预期后端。
-	/// <para>输出格式：首行 <c>[机型分流自测] PASS=n FAIL=m</c>，逐行 ✓/✗。诊断包与探针都会调用。</para>
-	/// <para>⛔ 不读真实硬件、不写任何东西；纯函数。</para>
+	/// <para>输出格式：首行 <c>[机型分流自测] PASS=n FAIL=m</c>，逐行 /。诊断包与探针都会调用。</para>
+	/// <para> 不读真实硬件、不写任何东西；纯函数。</para>
 	/// </summary>
 	internal static string RunSelfTest()
 	{
@@ -495,21 +532,30 @@ internal static class BackendRouter
 		// ② 星耀家族（板号 P916F）⇒ 星耀后端，装了 GCU 也不抢
 		Check("星耀家族 ⇒ XingyaoPmc（GCU 不参与）", MechrevoBackendKind.XingyaoPmc, 2,
 			MachineIdentity.ForTest(board: "P916F", generation: "Gen50", gcuInstalled: true) with { Xingyao14Family = true }, pass, fail);
+		// 无界 16 Pro：独立 OEM WMI 性能档，不属于同方家族
+		Check("无界 16 Pro ⇒ Wujie16ProWmi（不走同方）", MechrevoBackendKind.Wujie16ProWmi, 14,
+			MachineIdentity.ForTest(board: "WUJIE16 Pro", model: "WUJIE16 Pro", gcuInstalled: true, mifsClass: true), pass, fail);
 		// ②b 宝龙达 T14 模具：板号不在 MRID6 白名单，但同一套 WMI 邮箱在 ⇒ 按宝龙达通道控制（规则 9）
 		Check("T14 模具 + WMI 邮箱 ⇒ Baolongda", MechrevoBackendKind.Baolongda, 9,
 			MachineIdentity.ForTest(board: "WUJIE14 Series-PHX", model: "WUJIE14 PRO", generation: "NoDgpu", gcuInstalled: true, mifsClass: true) with { BaolongdaT14Family = true }, pass, fail);
-		// ② 星耀15：身份单独识别，但暂时挂靠 GCU 控制（有本机未反馈、带 GCU 载荷）
+		// ② 星耀15：身份单独识别，但暂时挂靠 GCU 控制（有当前设备未反馈、带 GCU 载荷）
 		Check("星耀15（暂挂 GCU）⇒ Gcu", MechrevoBackendKind.Gcu, 3,
 			MachineIdentity.ForTest(board: "GM6XY15", generation: "Gen50", gcuInstalled: true) with { Model = "星耀15 Pro Series GM6XY15", Xingyao15Family = true }, pass, fail);
-		// ② LNL 无界：身份单独识别，暂时挂靠 GCU 控制（与无界 APU 分开）
-		Check("无界 LNL（暂挂 GCU）⇒ Gcu", MechrevoBackendKind.Gcu, 3,
-			MachineIdentity.ForTest(board: "GM6LNL", generation: "Gen50", gcuInstalled: true) with { WujieLnlFamily = true }, pass, fail);		// ② 40 系 + 已装 GCU ⇒ Gcu（代际佐证）
+		Check("非亿道无界 LNL + 已装 GCU ⇒ TongfangEc", MechrevoBackendKind.TongfangEc, 12,
+			MachineIdentity.ForTest(board: "GM6LNL", generation: "NoDgpu", gcuInstalled: true) with { WujieLnlFamily = true, TongfangFamily = true }, pass, fail);
+		Check("非亿道无界 LNL + 无 GCU ⇒ TongfangEc", MechrevoBackendKind.TongfangEc, 12,
+			MachineIdentity.ForTest(board: "GM6LNL", generation: "NoDgpu") with { WujieLnlFamily = true, TongfangFamily = true }, pass, fail);
+		Check("亿道无界 LNL ⇒ EmdoorEwmi", MechrevoBackendKind.EmdoorEwmi, 13,
+			MachineIdentity.ForTest(board: "WUJIE Series-Lark4-LNL", model: "WUJIE Series", generation: "NoDgpu")
+				with { WujieLnlFamily = true, EmdoorEwmiFamily = true, EmdoorEwmiAvailable = true },
+			pass, fail);
+		// ② 40 系 + 已装 GCU ⇒ Gcu（代际佐证）
 		Check("Gen40 + 已装 GCU ⇒ Gcu", MechrevoBackendKind.Gcu, 3,
 			MachineIdentity.ForTest(board: "GM5HG0A", generation: "Gen40", gcuInstalled: true), pass, fail);
 		// ③ 代际未知但已装 GCU ⇒ Gcu（规则 3）
 		Check("代际未知 + 已装 GCU ⇒ Gcu", MechrevoBackendKind.Gcu, 4,
 			MachineIdentity.ForTest(board: "GM5HG0A", generation: "Unknown", gcuInstalled: true), pass, fail);
-		// ④ 老接口：MICommonInterface(legacy GUID) + 未装 GCU ⇒ LegacyMifs（本轮新增规则）
+		// ④ 老接口：MICommonInterface(legacy GUID) + 未装 GCU ⇒ LegacyMifs（新增规则）
 		Check("MICommonInterface + 未装 GCU ⇒ LegacyMifs", MechrevoBackendKind.LegacyMifs, 7,
 			MachineIdentity.ForTest(board: "GM6IX8B", generation: "Gen30", gcuInstalled: false, mifsClass: true), pass, fail);
 		// ⑤ 装了 GCU 时 MICommonInterface 在也不能抢老接口（设计文档 §2：同方通用类新机型也可能带）
@@ -564,7 +610,7 @@ internal static class BackendRouter
 		CheckIp3Manifest(pass, fail);
 		CheckIp3Protocol(pass, fail);
 		CheckIp3SmuPlan(pass, fail);
-		// ⑪ 只读可视化：当前事实下恰好一条「★ 采用」，并列出条件实际取值
+		// ⑪ 只读可视化：当前事实下恰好一条「 采用」，并列出条件实际取值
 		CheckExplain("规则解释：白名单机型", MachineIdentity.ForTest(board: "MRID6-23", whitelisted: true, gcuInstalled: true), pass, fail);
 		CheckExplain("规则解释：同方无 GCU", MachineIdentity.ForTest(board: "GM5HG0A", generation: "Gen40", gcuInstalled: false), pass, fail);
 		CheckExplain("规则解释：无任何事实", MachineIdentity.ForTest(), pass, fail);

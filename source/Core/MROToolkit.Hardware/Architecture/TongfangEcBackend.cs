@@ -9,7 +9,10 @@ internal sealed class TongfangEcBackend : IBackendModule
 
 	public string DisplayName => "TongfangEC";
 
-	public BackendFeatureDeclaration Declare(MachineFacts facts, FeatureProbe probe)
+	/// <summary>
+	/// Logo 通道声明（同方 EC 与 NUC/UMI 共用）：用户指定通道 → EC Logo 能力 + 声明 ec → USB 能力字节 → 能力位。
+	/// </summary>
+	internal static FeatureDeclaration DeclareLogo(FeatureProbe probe)
 	{
 		FeatureDeclaration logo;
 		int logoOverride = IteLightingLocal.LogoChannelOverride;
@@ -81,7 +84,14 @@ internal sealed class TongfangEcBackend : IBackendModule
 						"本地 EC 证据未采集或无证据", new string[0]);
 			}
 		}
+		return logo;
+	}
 
+	/// <summary>
+	/// 灯带通道声明（同方 EC 与其它 NUC/UMI 共用）：ITE 能力字节 → 本地 EC 灯带证据 → 能力位。
+	/// </summary>
+	internal static FeatureDeclaration DeclareLightbar(FeatureProbe probe)
+	{
 		FeatureDeclaration lightbar;
 		if (probe.GcuConnected)
 		{
@@ -128,6 +138,13 @@ internal sealed class TongfangEcBackend : IBackendModule
 						"本地 EC 灯带证据未采集或无证据", new string[0]);
 			}
 		}
+		return lightbar;
+	}
+
+	public BackendFeatureDeclaration Declare(MachineFacts facts, FeatureProbe probe)
+	{
+		FeatureDeclaration logo = DeclareLogo(probe);
+		FeatureDeclaration lightbar = DeclareLightbar(probe);
 
 		FeatureDeclaration keyboard;
 		if (probe.EcKeyboardEvidence == true)
@@ -217,10 +234,10 @@ internal sealed class TongfangEcBackend : IBackendModule
 				"EC LCD Overdrive 证据未采集", new string[0]);
 		}
 
-		// 色彩增强有本地 Win32 gamma/矩阵通道：EC 没有 GCU 档位表时也真的能生效，⛔ 不能声明成不可用。
+		// 色彩增强有本地 Win32 gamma/矩阵通道：EC 没有 GCU 档位表时也真的能生效，不能声明成不可用。
 		FeatureDeclaration displayEffect = new FeatureDeclaration(FeatureAvailability.Supported,
 			BackendChannel.Local, "EC 本地软件色彩增强（Win32 gamma/矩阵）", new[] { "win32:gamma" });
-		// ⛔ 不能因为"没有 OEM 通道"就把整块屏幕校色从界面藏掉。
+		//  不能因为"没有 OEM 通道"就把整块屏幕校色从界面藏掉。
 		FeatureDeclaration colorCalibration = new FeatureDeclaration(FeatureAvailability.Supported,
 			BackendChannel.Local, "EC 本地 ICC 校色（Windows 颜色管理）", new[] { "win:icc" });
 
@@ -235,7 +252,7 @@ internal sealed class TongfangEcBackend : IBackendModule
 		FeatureDeclaration refreshRate = new FeatureDeclaration(FeatureAvailability.Supported,
 			BackendChannel.Local, "Windows 显示通道", new[] { "win32:EnumDisplaySettings" });
 
-        // 显卡模式三项：能力位上报了就按上报判，没上报保持 Unknown（⛔ 不写 Unsupported）。
+        // 显卡模式三项：能力位上报了就按上报判，没上报保持 Unknown（ 不写 Unsupported）。
         FeatureDeclaration gpuMode = probe.GpuModeCapability
             ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Local, "能力位上报显卡模式", new[] { "registry:Capabilities.DgpuDirect" })
             : new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "能力位未上报显卡模式", new string[0]);
@@ -246,15 +263,15 @@ internal sealed class TongfangEcBackend : IBackendModule
             ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Local, "能力位上报仅集显输出", new[] { "registry:Capabilities.IgpuOnly" })
             : new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "能力位未上报仅集显输出", new string[0]);
 
-        // 性能档三项：能力位上报了就按上报判，没上报保持 Unknown（⛔ 不写 Unsupported）。
+        // 性能档三项：能力位上报了就按上报判，没上报保持 Unknown（ 不写 Unsupported）。
         FeatureDeclaration perfTuning = probe.PerfTuningCapability
             ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Local, "能力位上报 CPU 调优/风扇设置", new[] { "registry:Capabilities.CpuPerformanceTuning+FanSettings" })
             : new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "能力位未上报 CPU 调优/风扇设置", new string[0]);
         // 自定义档：注册表能力位没上报时，EC 直连（本地自定义槽位可写）也算支持；
-        // 两条来源都缺就保持 Unknown（⛔ 不写 Unsupported）。
+        // 两条来源都缺就保持 Unknown（ 不写 Unsupported）。
         FeatureDeclaration perfProfile = probe.ProfileAvailableCapability
             ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Local, "能力位上报自定义档", new[] { "registry:Capabilities.ProfileAvailable" })
-            : (MROToolkit.Hardware.GcuEcExperimental.Enabled
+            : (MROToolkit.Hardware.TongfangEcControl.Enabled
                 ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.Local, "EC 本地自定义槽位", new[] { "ec:CustomModeFlag" })
                 : new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "能力位未上报自定义档", new string[0]));
         FeatureDeclaration turboMode = probe.TurboModeCapability

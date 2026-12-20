@@ -127,8 +127,8 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>
-    /// ⭐ 外设电量：与旧版 <c>RefreshPeripheralsBattery</c> 同一时机（设置页可见后延迟 2.5s、后台读一次）。
-    /// <para>⛔ 不新增定时器/高频轮询；服务内部 60s 缓存，失败或没有设备时卡片保持隐藏。</para>
+    ///  外设电量：与旧版 <c>RefreshPeripheralsBattery</c> 同一时机（设置页可见后延迟 2.5s、后台读一次）。
+    /// <para> 不新增定时器/高频轮询；服务内部 60s 缓存，失败或没有设备时卡片保持隐藏。</para>
     /// </summary>
     private void SchedulePeripheralBatteryRefresh()
     {
@@ -158,7 +158,7 @@ public partial class SettingsWindow : Window
         }
         catch
         {
-            // 读取失败（无蓝牙/HID 权限、无设备等）：保持卡片隐藏，⛔ 不弹错
+            // 读取失败（无蓝牙/HID 权限、无设备等）：保持卡片隐藏，不弹错
             TryHidePeripheralCard();
         }
     }
@@ -551,13 +551,12 @@ public partial class SettingsWindow : Window
         }
         if (ControlModeCard != null)
         {
-            // 门控结论由后端给出（宝龙达恒为不支持），这里只做绑定。
-            bool tongfang = _owner?.IsTongfangFamilyForSettings == true;
-            ControlModeCard.Visibility = tongfang ? Visibility.Visible : Visibility.Collapsed;
-            // 导入 / 移除 GCU 同样只给同方模具：宝龙达不是同方模具，不该出现这些选项。
+            // 门控结论由后端给出（固定 TongfangEC / 非同一律不支持），这里只做绑定。
+            ControlModeCard.Visibility = WpfBackend.ShowControlModeCard ? Visibility.Visible : Visibility.Collapsed;
+            // 导入 / 移除 GCU 只给提供 TongfangGCU 的机型。
             if (GcuPackagePanel != null)
             {
-                GcuPackagePanel.Visibility = tongfang ? Visibility.Visible : Visibility.Collapsed;
+                GcuPackagePanel.Visibility = WpfBackend.SupportsGcuControlMode ? Visibility.Visible : Visibility.Collapsed;
             }
         }
         if (ControlModeCombo != null && !_controlModeSwitching)
@@ -617,10 +616,16 @@ public partial class SettingsWindow : Window
         try
         {
             var hw = _owner?.CurrentBackend?.Hw ?? MROToolkit.Desktop.Services.WpfBackend.Hw;
-            bool family = hw?.IsTongfangFamily == true;
+            // NUC/UMI 的实体性能键由各自后端自行处理，不提供同方 EC 按键改绑。
+            bool family = hw?.IsTongfangFamily == true && hw.IsNucUmiFamily != true;
             if (!family)
             {
-                try { family = MROToolkit.Desktop.Services.WpfBackend.TongfangFamily(); } catch { }
+                try
+                {
+                    family = MROToolkit.Desktop.Services.WpfBackend.IsTongfangFamily
+                        && !MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily;
+                }
+                catch { }
             }
             bool eligible = family && MROToolkit.Desktop.Services.WpfBackend.MachineIsWujieSmuApu != true;
             CustomButtonCard.Visibility = eligible ? Visibility.Visible : Visibility.Collapsed;
@@ -932,7 +937,7 @@ public partial class SettingsWindow : Window
             await GcuPackageImport.OfferAsync(owner, askConfirm: false);
             if (GcuActionStatus != null)
             {
-                GcuActionStatus.Text = "导入流程已结束：如提示安装成功，请把上方控制模式切到「GCU 模式」并重启程序。";
+                GcuActionStatus.Text = WpfStrings.ControlModeImportFinishedHint;
             }
         }
         catch (Exception ex)
@@ -967,7 +972,7 @@ public partial class SettingsWindow : Window
             }
             if (result.Ok)
             {
-                Status("GCU 已移除，建议切到「EC 控制模式」后重启程序");
+                Status(WpfStrings.ControlModeRemovedSuggestion);
             }
         }
         catch (Exception ex)
@@ -1010,17 +1015,16 @@ public partial class SettingsWindow : Window
         {
             return;
         }
-        bool ecMode = item.Tag as string == "ec";
+        string modeName = item.Tag as string ?? string.Empty;
+        bool ecMode = string.Equals(modeName, "TongfangEC", StringComparison.OrdinalIgnoreCase);
         _controlModeSwitching = true;
         ControlModeCombo.IsEnabled = false;
         GcuPackagePanel.IsEnabled = false;
         try
         {
             string prompt = ecMode
-                ? WpfStrings.L("切换到 EC 控制模式会停止 GCU 服务。切换完成后需要重启软件，MROToolkit 将自动重启。\n\n继续切换？",
-                    "Switching to EC control mode stops the GCU services. MROToolkit needs to restart and will do so automatically after the switch.\n\nContinue?")
-                : WpfStrings.L("切换到 GCU 模式会启动 GCU 服务。切换完成后需要重启软件，MROToolkit 将自动重启。\n\n继续切换？",
-                    "Switching to GCU mode starts the GCU services. MROToolkit needs to restart and will do so automatically after the switch.\n\nContinue?");
+                ? WpfStrings.ControlModeSwitchToEcPrompt
+                : WpfStrings.ControlModeSwitchToGcuPrompt;
             if (MessageBox.Show(this, prompt, WpfStrings.L("控制模式", "Control mode"),
                     MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
             {
@@ -1032,8 +1036,7 @@ public partial class SettingsWindow : Window
                 await _owner.AskGcuOrEcOnStartupAsync(askOnce: false);
                 if (!WpfBackend.IsGcuServiceInstalled)
                 {
-                    Status(WpfStrings.L("安装 GCU 服务后可切换到 GCU 模式。",
-                        "Install the GCU services to switch to GCU mode."));
+                    Status(WpfStrings.ControlModeInstallGcuRequired);
                     return;
                 }
             }
@@ -1044,7 +1047,7 @@ public partial class SettingsWindow : Window
             ControlModeProgress.IsIndeterminate = true;
             ControlModeProgress.Visibility = Visibility.Visible;
 
-            (bool Ok, string Detail) result = await WpfBackend.SetEcModeAsync(ecMode);
+            (bool Ok, string Detail) result = await WpfBackend.SetControlModeAsync(modeName);
             if (!result.Ok)
             {
                 Status(result.Detail);
@@ -1069,7 +1072,9 @@ public partial class SettingsWindow : Window
     {
         bool ecMode = WpfBackend.EcModeActive;
         ControlModeCombo.SelectedIndex = ecMode ? 1 : 0;
-        ControlModeStatus.Text = ecMode ? "当前：EC 控制模式" : "当前：GCU 模式";
+        ControlModeStatus.Text = ecMode
+            ? string.Format(WpfStrings.ControlModeCurrentFormat, WpfStrings.ControlModeTongfangEc)
+            : string.Format(WpfStrings.ControlModeCurrentFormat, WpfStrings.ControlModeTongfangGcu);
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -1577,6 +1582,8 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void OpenPawnWebsite_Click(object sender, RoutedEventArgs e) => OpenExternalUrl("https://pawnio.eu/");
+
     private void RefreshPawnIO()
     {
         (bool Installed, string Version) status = WpfBackend.PawnIoStatus();
@@ -1701,7 +1708,7 @@ public partial class SettingsWindow : Window
             }
             else
             {
-                // 记忆归硬件层（GCU/EC 各自下发成功即落盘）⇒ 界面只显示结果，⛔ 不写配置。
+                // 记忆归硬件层（GCU/EC 各自下发成功即落盘）⇒ 界面只显示结果，不写配置。
                 Status(requested ? WpfStrings.DisplayResponseOn : WpfStrings.DisplayResponseOff);
             }
         }

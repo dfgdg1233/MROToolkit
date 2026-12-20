@@ -9,7 +9,7 @@ namespace MROToolkit.Diagnostics;
 /// 诊断包用：[强化机型分流（只读）] 一节。
 /// <para>与运行日志 <c>[强化机型分流]</c> / <c>[gate] 机型分类</c> 共用同一份 <see cref="MachineIdentity" />，
 /// 保证诊断包的机型事实与运行判定一致（第 4 步：日志/诊断对齐）。</para>
-/// <para>⭐ 2026-10-27（task-41）：补齐「声明 vs 实际」与规则矩阵自测：
+/// <para>：补齐「声明 vs 实际」与规则矩阵自测：
 /// 运行期事实取 <see cref="BackendRouter.LastDecision" /> 里的同一实例；诊断会现场重采一次并对比，
 /// 重算一次路由确认规则表是纯函数；再与实际探测结果（<see cref="MechrevoBackendOrder.LastActualKind" />）对照。</para>
 /// <para>只读：不探测后端（实际后端只是读 Probe 已写下的结果）、不发 MQTT、不写任何东西。</para>
@@ -23,10 +23,10 @@ internal static class DiagnosticBackendRouteInfo
 	/// </summary>
 	private static string DescribeEcLogoProbe()
 	{
-		bool okProject = AcpiDriverEc.TryReadByte(ProjectIdAddress, out byte project);
-		bool okSupport = AcpiDriverEc.TryReadByte(KeyboardSupportAddress, out byte support);
-		bool okWhite = AcpiDriverEc.TryReadByte(BacklightWhiteAddress, out byte white);
-		bool okMode = AcpiDriverEc.TryReadByte(ModeIndexAddress, out byte mode);
+		bool okProject = TongfangEcAccess.TryReadByte(ProjectIdAddress, out byte project);
+		bool okSupport = TongfangEcAccess.TryReadByte(KeyboardSupportAddress, out byte support);
+		bool okWhite = TongfangEcAccess.TryReadByte(BacklightWhiteAddress, out byte white);
+		bool okMode = TongfangEcAccess.TryReadByte(ModeIndexAddress, out byte mode);
 		if (!okProject && !okSupport && !okWhite && !okMode)
 		{
 			return "读取失败（EC 通道不可用）";
@@ -95,6 +95,11 @@ internal static class DiagnosticBackendRouteInfo
 			}
 			sb.AppendLine("  运行期机型事实：" + (runtimeIdentity == null ? "(路由未运行，见下方重采)" : runtimeSummary));
 			sb.AppendLine("  诊断重采事实：" + freshSummary);
+			MachineIdentity modeIdentity = runtimeIdentity ?? freshIdentity;
+			TongfangControlModePolicy modePolicy = TongfangControlModeService.PolicyFor(modeIdentity);
+			sb.AppendLine("  同方家族=" + modeIdentity.TongfangFamily
+				+ " · 支持 TongfangGCU=" + modePolicy.SupportsGcu
+				+ " · 当前控制模式=" + TongfangControlModeService.CurrentModeName);
 			if (runtimeIdentity != null && !string.Equals(runtimeSummary, freshSummary, StringComparison.Ordinal))
 			{
 				sb.AppendLine("  ⚠️ 运行期事实与诊断重采**不一致**（机型事实在运行期间发生变化，或采集失败方向不同）：");
@@ -125,9 +130,9 @@ internal static class DiagnosticBackendRouteInfo
 			MechrevoBackendKind actual = MechrevoBackendOrder.LastActualKind;
 			bool probed = runtimeDecision != null;
 			// EC-only 不探测后端，LastActualKind 保持 None；此时实际运行的是本地 EC 通道。
-			bool ecOnly = GcuEcMode.IsEcMode && actual == MechrevoBackendKind.None
+			bool ecOnly = TongfangControlModeService.IsEcMode && actual == MechrevoBackendKind.None
 				&& !MechrevoBackendOrder.LastProbeAttempted;
-			string actualText = ecOnly ? "TongfangEc（EC-only 本地）" : (probed ? actual.ToString() : "(未探测)");
+			string actualText = ecOnly ? "TongfangEC（本地控制）" : (probed ? actual.ToString() : "(未探测)");
 			sb.AppendLine("  实际后端（探测结果）：" + actualText);
 			sb.AppendLine("  最近一次是否使用兜底：" + (probed && MechrevoBackendOrder.LastFallbackUsed ? "是 ⚠️" : "否"));
 			if (probed)

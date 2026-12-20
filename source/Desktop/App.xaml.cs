@@ -50,7 +50,9 @@ public partial class App : Application
         }
     }
 
-    /// <summary>每个下拉框装载时挂一次展开事件（只挂一次，重复装载不会叠加）。</summary>
+    private static System.Windows.Controls.ComboBox? _openDropdownCombo;
+
+    /// <summary>每个下拉框装载时挂一次展开/收起事件（只挂一次，重复装载不会叠加）。</summary>
     private static void ComboLoaded(object? sender, RoutedEventArgs e)
     {
         if (sender is not System.Windows.Controls.ComboBox combo)
@@ -59,16 +61,19 @@ public partial class App : Application
         }
         combo.DropDownOpened -= ComboDropDownOpened;
         combo.DropDownOpened += ComboDropDownOpened;
+        combo.DropDownClosed -= ComboDropDownClosed;
+        combo.DropDownClosed += ComboDropDownClosed;
     }
 
-    /// <summary>列表展开：给 Popup 内容挂滚轮处理，鼠标停在列表上就能滚动。</summary>
+    /// <summary>列表展开：给 Popup 内容挂滚轮处理，并记下当前展开的下拉框。</summary>
     private static void ComboDropDownOpened(object? sender, EventArgs e)
     {
         if (sender is not System.Windows.Controls.ComboBox combo)
         {
             return;
         }
-        if (combo.Template?.FindName("PART_Popup", combo) is not System.Windows.Controls.Primitives.Popup { Child: { } child })
+        _openDropdownCombo = combo;
+        if (GetPopupChild(combo) is not { } child)
         {
             return;
         }
@@ -76,25 +81,60 @@ public partial class App : Application
         child.PreviewMouseWheel += PopupPreviewMouseWheel;
     }
 
+    private static void ComboDropDownClosed(object? sender, EventArgs e)
+    {
+        if (ReferenceEquals(_openDropdownCombo, sender))
+        {
+            _openDropdownCombo = null;
+        }
+    }
+
+    private static FrameworkElement? GetPopupChild(System.Windows.Controls.ComboBox combo) =>
+        combo.Template?.FindName("PART_Popup", combo) is System.Windows.Controls.Primitives.Popup { Child: FrameworkElement child }
+            ? child
+            : null;
+
+    /// <summary>弹出列表收不到滚轮时由宿主窗口隧道阶段转发。</summary>
+    private static void WindowPreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+    {
+        if (_openDropdownCombo == null || GetPopupChild(_openDropdownCombo) is not { IsVisible: true } child)
+        {
+            return;
+        }
+        Point pos = System.Windows.Input.Mouse.GetPosition(child);
+        if (pos.X < 0 || pos.Y < 0 || pos.X >= child.ActualWidth || pos.Y >= child.ActualHeight)
+        {
+            return;
+        }
+        if (ScrollPopup(child, e.Delta))
+        {
+            e.Handled = true;
+        }
+    }
+
     /// <summary>列表滚轮：一格 120px（与页面滚动同一档）；到底或没有可滚高度时交回默认处理，不吞事件。</summary>
     private static void PopupPreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
     {
-        if (sender is not DependencyObject root)
+        if (sender is DependencyObject root && ScrollPopup(root, e.Delta))
         {
-            return;
+            e.Handled = true;
         }
+    }
+
+    private static bool ScrollPopup(DependencyObject root, int delta)
+    {
         System.Windows.Controls.ScrollViewer? scroll = FindInTree<System.Windows.Controls.ScrollViewer>(root);
         if (scroll == null || scroll.ScrollableHeight <= 0)
         {
-            return;
+            return false;
         }
-        double target = scroll.VerticalOffset - e.Delta;
-        if (target < 0 || target > scroll.ScrollableHeight)
+        double target = Math.Clamp(scroll.VerticalOffset - delta, 0, scroll.ScrollableHeight);
+        if (target == scroll.VerticalOffset)
         {
-            return;
+            return false;
         }
         scroll.ScrollToVerticalOffset(target);
-        e.Handled = true;
+        return true;
     }
 
     private static T? FindInTree<T>(DependencyObject root) where T : DependencyObject
@@ -165,27 +205,30 @@ public partial class App : Application
         // 所以在展开事件上给 Popup 内容挂一次滚轮处理，鼠标停在列表上即可滚动。
         EventManager.RegisterClassHandler(typeof(System.Windows.Controls.ComboBox),
             FrameworkElement.LoadedEvent, new RoutedEventHandler(ComboLoaded), true);
-        // GCU 预热窗口：首次安装本程序 / 首次装载 GCU / 从 EC 切回 GCU 后 5 分钟内，
-        // GCU 未就绪属正常，不作为故障上报。
-        if (MROToolkit.Desktop.Services.WpfBackend.IsTongfangFamily)
+        EventManager.RegisterClassHandler(typeof(Window), UIElement.PreviewMouseWheelEvent,
+            new MouseWheelEventHandler(WindowPreviewMouseWheel), true);
+        // GCU 预热窗口：首次安装本程序 / 首次装载 GCU / 从 TongfangEC 切回 TongfangGCU 后 5 分钟内，
+        // GCU 未就绪属正常，不作为故障上报（只对提供 TongfangGCU 的机型）。
+        if (MROToolkit.Desktop.Services.WpfBackend.SupportsGcuControlMode)
         {
             MROToolkit.Desktop.Services.WpfBackend.BeginGcuWarmupOnStartup();
         }
         // 官方控制台对齐放在最前面：EC 模式下如果官方 GCU 还开着（界面/服务），先关掉，
-        // 避免它和本地 EC 抢档位/按键；GCU 模式下只关界面（开了隔离时）。
+        // 避免它和本地 EC 抢档位/按键；TongfangGCU下只关界面（开了隔离时）。
         _ = System.Threading.Tasks.Task.Run(() =>
         {
             try
             {
-                if (!MROToolkit.Desktop.Services.WpfBackend.IsTongfangFamily) return;
+                if (!MROToolkit.Helpers.OfficialConsoleIsolation.CanDetect) return;
                 MROToolkit.Helpers.OfficialConsoleIsolation.DetectGcuServicesAtStartup();
-                bool ecMode = MROToolkit.Desktop.Services.WpfBackend.EcModeActive;
-                if (ecMode) MROToolkit.Desktop.Services.WpfBackend.EcMarkActive();
+                bool ecMode = MROToolkit.Helpers.OfficialConsoleIsolation.UsesLocalControl;
+                if (MROToolkit.Desktop.Services.WpfBackend.EcModeActive) MROToolkit.Desktop.Services.WpfBackend.EcMarkActive();
                 if (!MROToolkit.Helpers.OfficialConsoleIsolation.CanIsolate) return;
                 if (ecMode)
                 {
                     (bool ok, string detail) = MROToolkit.Helpers.OfficialConsoleIsolation.EnsureEcModeIsolation();
                     Logger.WriteLine("[official-console] 启动对齐(EC) ⇒ " + (ok ? "完成" : "未完全生效") + " · " + detail);
+                    MROToolkit.Desktop.Services.WpfBackend.RefreshOfficialIsolationGuard();
                 }
                 else
                 {
@@ -225,7 +268,7 @@ public partial class App : Application
             }
         }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
-        // ⭐ task-24：`--ui-probe` 优先无界面处理（等价旧 Program.cs:340-343：必须在单实例互斥体之前，
+        // `--ui-probe` 优先无界面处理（等价旧 Program.cs:340-343：必须在单实例互斥体之前，
         //   预览/帮助不建主窗、不连硬件。list=退出 0；未知能力档/窗体=退出 2；正常启动不受影响）。
         if (MROToolkit.Desktop.Services.UiProbeRunnerService.TryHandleHeadless(e.Args, out int uiProbeExitCode))
         {
@@ -233,7 +276,7 @@ public partial class App : Application
             Shutdown();
             return;
         }
-        // task-40：JIGUANG 机型已知 NVML 原生 AV（0xc0000005），在采样泵启动前先停用进程内 NVML。
+        // JIGUANG 机型已知 NVML 原生 AV（0xc0000005），在采样泵启动前先停用进程内 NVML。
         MROToolkit.Desktop.Services.NvmlSafetyPolicy.Apply();
 
         bool startupLaunch = false;
@@ -245,7 +288,7 @@ public partial class App : Application
                 break;
             }
         }
-        // ⭐ task-22：兼容旧 Program.Main 的无界面启动参数（charge / --register-autostart）。
+        // 兼容旧 Program.Main 的无界面启动参数（charge / --register-autostart）。
         //   必须在单实例互斥体之前处理：计划任务/提权注册不应被已有 UI 实例挡掉。
         if (MROToolkit.Desktop.Services.HeadlessStartupService.TryHandle(e.Args, out int headlessExitCode))
         {
@@ -304,13 +347,13 @@ public partial class App : Application
         catch
         {
         }
-        // ⭐ task-24：启动诊断日志（等价旧 Program.cs:920-954 顺序：UiQa/Force30Perf/LightCompat/KeyboardCtrl*/
+        // 启动诊断日志（等价旧 Program.cs:920-954 顺序：UiQa/Force30Perf/LightCompat/KeyboardCtrl*/
         //   MachineCodeProbe；全部只读，子项内部各自 try/catch，失败绝不影响启动）。
         //   单实例判定之后调用 ⇒ 第二个实例不会再重复打一遍（旧 Program 的同一时序语义）。
         try
         {
             MROToolkit.Desktop.Services.StartupDiagnosticsService.Run();
-            // ModelScope：基线 MigrateToModelScope 全库 0 调用（task-20 核对）⇒ 这里只补只读 marker 日志，不迁移。
+            // ModelScope：基线 MigrateToModelScope 全库 0 调用（ 核对）⇒ 这里只补只读 marker 日志，不迁移。
             MROToolkit.Desktop.Services.ModelScopeDiagnosticsService.LogStatus();
             // UiQa：初始化/缓存开关 + 启动状态行（默认 OFF 也打），只影响显隐（窗口钩子后续任务做）。
             _ = MROToolkit.Desktop.Services.UiQaShowAll.Enabled;
@@ -320,9 +363,9 @@ public partial class App : Application
         {
             Logger.WriteLine("[diag] 启动诊断接线失败（不影响启动）：" + ex.GetType().Name + " " + ex.Message);
         }
-        // ⭐ task-24：合法 `--ui-probe <profile>:<form>` 时应用合成能力位预览（旧 UiProbeRunner 语义；无参数时无操作）。
+        // 合法 `--ui-probe <profile>:<form>` 时应用合成能力位预览（旧 UiProbeRunner 语义；无参数时无操作）。
         MROToolkit.Desktop.Services.UiProbeRunnerService.TryApplyPreview(e.Args);
-        // ⭐ task-24：息屏生命周期（等价旧 Program.cs:979 / SettingsForm PBT_APMSUSPEND、APMRESUMEAUTOMATIC）：
+        // 息屏生命周期（等价旧 Program.cs:979 / SettingsForm PBT_APMSUSPEND、APMRESUMEAUTOMATIC）：
         //   启动后台清 usbmmidd 虚拟屏残留 + 挂电源事件；退出恢复在 OnExit（不阻塞启动）。
         MROToolkit.Desktop.Services.VirtualDisplayBlankService.InitializeStartupCleanup();
         MROToolkit.Desktop.Services.VirtualDisplayBlankService.AttachPowerEvents();
@@ -330,13 +373,28 @@ public partial class App : Application
         // 后端控制组件的就绪分解：服务键在但载荷缺失时，写失败要给可执行的提示，而不是让人反复点。
         // 门控的本地通道证据：后端声明 Unknown 时，本地 HID/EC 通道可用即视为支持。
         MROToolkit.Desktop.Services.WpfBackend.AttachLocalChannelEvidence();
+        _ = System.Threading.Tasks.Task.Run(async () =>
+        {
+            try
+            {
+                await System.Threading.Tasks.Task.Delay(5000);
+                if (!MROToolkit.Desktop.Services.TopLapRgbHostService.IsKeyboardLightingTopLapRgbSelected) return;
+                await MROToolkit.Desktop.Services.TopLapRgbHostService.InitializeAsync();
+                if (!MROToolkit.Desktop.Services.TopLapRgbHostService.OwnsKeyboard)
+                    MROToolkit.Desktop.Services.TopLapRgbHostService.RollbackToLegacyKeyboardLighting();
+            }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("[toplaprgb] 启动分流异常：" + ex.GetType().Name + " " + ex.Message);
+            }
+        });
         MROToolkit.Mode.PerfModeRunner.RejectedDetailProvider = () =>
             MROToolkit.Desktop.Services.WpfBackend.GcuPayloadMissing
                 ? "未安装或缺少控制组件（载荷缺失），请重装控制组件后再试"
                 : null;
         try
         {
-            if (MROToolkit.Desktop.Services.WpfBackend.IsTongfangFamily)
+            if (MROToolkit.Desktop.Services.WpfBackend.SupportsGcuControlMode)
             {
                 Logger.WriteError("[gcu-ready] 载荷=" + (MROToolkit.Desktop.Services.WpfBackend.GcuPayloadMissing ? "缺失" : "存在")
                     + " · " + MROToolkit.Desktop.Services.WpfBackend.GcuPayloadDetail
@@ -349,7 +407,7 @@ public partial class App : Application
         }
 
         ApplyFont();
-        // ⭐ task-22：与旧 Program 一致，后台核对/修复启动计划任务（失败只记日志，不阻塞 UI）✅
+        // 与旧 Program 一致，后台核对/修复启动计划任务（失败只记日志，不阻塞 UI）
         _ = System.Threading.Tasks.Task.Run(() => global::Startup.StartupCheck());
         base.OnStartup(e);
         // 系统 CapsLock / NumLock 变化时弹 LM OSD，并让快捷开关跟随真实状态。
@@ -388,11 +446,11 @@ public partial class App : Application
             Logger.WriteLine("[plugin] 初始化失败：" + ex.Message);
         }
         if (!hiddenCreate) window.PositionCompactAtTaskbar();
-        // ⭐ task-23：后端连接后的 P0 启动恢复（限充核对/风扇启动清理/CPU 自动应用/无界曲线）
+        // 后端连接后的 P0 启动恢复（限充核对/风扇启动清理/CPU 自动应用/无界曲线）
         MROToolkit.Desktop.Services.StartupRecoveryService.Schedule();
         if (startupLaunch)
         {
-            // ⭐ task-23：旧 startMinimized 语义——启动任务仅驻留托盘，不显示主界面。
+            // 旧 startMinimized 语义——启动任务仅驻留托盘，不显示主界面。
             // 在 SystemIdle 执行，确保 OriginalStyleWindow 的 wide 页也已按 last_window_mode 打开后再隐藏。
             _ = Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -500,6 +558,13 @@ public partial class App : Application
         catch
         {
         }
+        try
+        {
+            MROToolkit.Desktop.Services.TopLapRgbHostService.Shutdown();
+        }
+        catch
+        {
+        }
         HandBackHidKeyboardToFirmware("SessionEnding/关机或重启");
         base.OnSessionEnding(e);
         if (!e.Cancel)
@@ -545,6 +610,13 @@ public partial class App : Application
             return;
         }
         // 用户退出应用时最后再交还 HID 键盘；与 SessionEnding 共用幂等收尾。
+        try
+        {
+            MROToolkit.Desktop.Services.TopLapRgbHostService.Shutdown();
+        }
+        catch
+        {
+        }
         HandBackHidKeyboardToFirmware("App.OnExit");
         // Logo 灯平时只写内存，这里用保存位写回固件，退出后不会回落到单色。
         try
@@ -554,7 +626,7 @@ public partial class App : Application
         catch
         {
         }
-        // ⭐ task-24：退出恢复显示 + 解挂电源事件（等价旧 SettingsForm.DisposeRuntimeResources 的 RestoreImmediate；
+        // 退出恢复显示 + 解挂电源事件（等价旧 SettingsForm.DisposeRuntimeResources 的 RestoreImmediate；
         //   幂等：未息屏时内部直接返回，不改变用户可见行为）。
         try
         {

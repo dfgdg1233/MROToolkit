@@ -4,7 +4,7 @@
 
 **中文** · [English](README.en.md)
 
-> **Fork 说明**：本 fork 增加了通用插件宿主与 `CCXEnhanced` 插件发行包。插件安装、宿主改动与限制见 [release/README.md](release/README.md)。
+> **Fork 说明**：本 fork 基于上游 `0.1.1alpha9`（`dev`，提交 `375bba47`），保留通用插件宿主与 `CCXEnhanced` 插件发行包。插件安装、宿主改动与限制见 [release/README.md](release/README.md)。
 
 **MROToolkit（MRT）** 是一款免费开源的 Windows 笔记本控制工具，面向机械革命及部分兼容机型。你可以在同一个窗口里切换性能模式、调整风扇曲线、管理充电上限，也可以在游戏时用悬浮窗查看温度、功耗和风扇转速。
 
@@ -138,7 +138,7 @@ MROToolkit 基于 [L-Mechrevo-Next](https://github.com/xmsjx/L-Mechrevo-Next) �
 |风扇与水冷|[wujie-fan-control](https://github.com/jpy794/wujie-fan-control)、[watercooler-manager](https://github.com/tomups/watercooler-manager)|
 |硬件访问与性能调节|[G-Helper](https://github.com/seerge/g-helper)、[PawnIO](https://github.com/namazso/PawnIO)、[PawnIO.Modules](https://github.com/namazso/PawnIO.Modules)、[intel-undervolt](https://github.com/kitsunyan/intel-undervolt)|
 |AMD SMU|[SMUDebugTool](https://github.com/irusanov/SMUDebugTool)、[ZenStates-Core](https://github.com/irusanov/ZenStates-Core)、[ryzen\_smu](https://github.com/leogx9r/ryzen_smu)、[Universal-x86-Tuning-Utility](https://github.com/JamesCJ60/Universal-x86-Tuning-Utility)、[RyzenAdj](https://github.com/FlyGoat/RyzenAdj)|
-|键盘灯效与显示控制|[BetterRGB](https://github.com/EpicYamo/BetterRGB)、[BetterRGB-ITE8291-Adaptive](https://github.com/ZavierChen/BetterRGB-ITE8291-Adaptive)、[NullSignal](https://github.com/IYATT-yx/NullSignal)|
+|键盘灯效与显示控制|[BetterRGB](https://github.com/EpicYamo/BetterRGB)、[BetterRGB-ITE8291-Adaptive](https://github.com/ZavierChen/BetterRGB-ITE8291-Adaptive)、[NullSignal](https://github.com/IYATT-yx/NullSignal)、[Mechrevo-control-center-linux](https://github.com/Here-is-Daiyu/Mechrevo-control-center-linux/)|
 |传感器与设备信息|[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)、[NvAPIWrapper](https://github.com/falahati/NvAPIWrapper)、[BlackSharp](https://github.com/Blacktempel/BlackSharp)、[DiskInfoToolkit](https://github.com/Blacktempel/DiskInfoToolkit)、[RAMSPDToolkit](https://github.com/Blacktempel/RAMSPDToolkit)|
 |通信与数据处理|[MQTTnet](https://github.com/dotnet/MQTTnet)、[HidSharp](https://github.com/IntergatedCircuits/HidSharp)、[Newtonsoft.Json](https://github.com/JamesNK/Newtonsoft.Json)|
 |界面与系统集成|[WPF](https://github.com/dotnet/wpf)、[.NET Runtime](https://github.com/dotnet/runtime)、[C#/WinRT](https://github.com/microsoft/CsWinRT)、[TaskScheduler](https://github.com/dahall/TaskScheduler)|

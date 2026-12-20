@@ -132,7 +132,7 @@ public static class OfficialConsoleIsolation
 
 	private static readonly string[] GcuServiceNames = new string[3] { "GCUService", "GCUBridge", "AiStoneService" };
 	private static readonly Lazy<string[]> StartupGcuServices = new(() =>
-		GcuServiceNames.Where(Hardware.GcuEcMode.GcuServiceKeyExists).ToArray());
+		GcuServiceNames.Where(Hardware.TongfangControlModeService.GcuServiceKeyExists).ToArray());
 	private const uint ServiceStopped = 1;
 	private const uint ServiceStartPending = 2;
 	private const uint ServiceStopPending = 3;
@@ -155,7 +155,13 @@ public static class OfficialConsoleIsolation
 	private static int ecTakeoverChanging;
 
 	internal static bool EcTakeoverRequested => AppConfig.IsNotFalse(EcTakeoverKey);
-	internal static bool Available => Hardware.FeatureVisibility.ControlModeCard(Program.hw);
+	internal static bool Available => Hardware.FeatureVisibility.ControlModeCard(Program.hw)
+		|| SupportsDirectTakeover(Hardware.BackendRouter.CurrentIdentity);
+	internal static bool SupportsDirectTakeover(Hardware.MachineIdentity identity) =>
+		identity.TongfangFamily || identity.Xingyao14Family || identity.IsIntelNuc || identity.IsUmi;
+	internal static bool UsesLocalControl => Hardware.TongfangControlModeService.IsEcMode
+		|| Hardware.BackendRouter.CurrentIdentity.Xingyao14Family
+		|| Hardware.BackendRouter.CurrentIdentity.Tongfang1020Family;
 	internal static bool CanDetect => Available || Hardware.BackendRouter.CurrentIdentity.Tongfang1020Family;
 	internal static bool CanIsolate => Available && StartupGcuServices.Value.Length != 0;
 	internal static bool WasGcuServiceInstalledAtStartup(string name) => StartupGcuServices.Value.Contains(name);
@@ -163,7 +169,9 @@ public static class OfficialConsoleIsolation
 	{
 		if (CanDetect) _ = StartupGcuServices.Value;
 	}
-	internal static bool EcReadOnly => Hardware.GcuEcMode.IsEcMode
+	internal static bool EcReadOnly => (Hardware.BackendRouter.CurrentIdentity.WujieLnlFamily
+		&& !Hardware.BackendRouter.CurrentIdentity.EmdoorEwmiFamily)
+		|| UsesLocalControl
 		&& (!EcTakeoverRequested || !ecTakeoverReady || EcTakeoverChanging)
 		&& CanIsolate;
 	internal static bool EcTakeoverChanging => Volatile.Read(ref ecTakeoverChanging) != 0;
@@ -227,7 +235,7 @@ public static class OfficialConsoleIsolation
 
 	public static IsolationStatus GetStatus()
 	{
-		bool ecMode = Hardware.GcuEcMode.IsEcMode || Hardware.BackendRouter.CurrentIdentity.Tongfang1020Family;
+		bool ecMode = UsesLocalControl || Hardware.BackendRouter.CurrentIdentity.Tongfang1020Family;
 		bool gcuInstalled = StartupGcuServices.Value.Length != 0;
 		bool isolated = Available && gcuInstalled && (ecMode ? EcTakeoverRequested : IsIsolated);
 		bool uiRunning = IsOfficialUiRunning();
@@ -262,7 +270,7 @@ public static class OfficialConsoleIsolation
 	}
 
 	/// <summary>
-	/// 按当前运行模式对齐服务隔离：EC 模式 ⇒ 停用 GCU 服务；GCU 模式 ⇒ 保持/恢复 GCU 服务。
+	/// 按当前运行模式对齐服务隔离：EC 模式 ⇒ 停用 GCU 服务；TongfangGCU ⇒ 保持/恢复 GCU 服务。
 	/// 未处于隔离状态时不做任何事。
 	/// </summary>
 	public static void SyncServicesForMode(bool ecMode)
@@ -284,7 +292,7 @@ public static class OfficialConsoleIsolation
 						int changed = StopAndDisableServices(snapshot.Services);
 						snapshot.UpdatedUtc = DateTime.UtcNow;
 						SaveSnapshot(snapshot);
-						Logger.WriteLine("[official-console] EC 模式 ⇒ 停用 GCU 服务 " + changed + " 项");
+						Logger.WriteLine("[official-console] TongfangEC ⇒ 停用 GCU 服务 " + changed + " 项");
 					}
 				}
 				else if (snapshot.Services.Count > 0)
@@ -293,7 +301,7 @@ public static class OfficialConsoleIsolation
 					snapshot.Services.Clear();
 					snapshot.UpdatedUtc = DateTime.UtcNow;
 					SaveSnapshot(snapshot);
-					Logger.WriteLine("[official-console] GCU 模式 ⇒ 恢复 GCU 服务 " + changed + " 项");
+					Logger.WriteLine("[official-console] TongfangGCU ⇒ 恢复 GCU 服务 " + changed + " 项");
 				}
 			}
 			catch (Exception ex)
@@ -435,25 +443,25 @@ public static class OfficialConsoleIsolation
 	public static async Task<OperationResult> SetIsolationAsync(bool isolate)
 	{
 		if (!CanIsolate) return new(false, Strings.OffConsoleNotDetected, 0);
-		if (Hardware.GcuEcMode.IsEcMode)
+		if (UsesLocalControl)
 			return await SetEcTakeoverAsync(isolate);
 		if (Interlocked.Exchange(ref ecTakeoverChanging, 1) != 0)
 			return new(false, Strings.OffConsoleElevationIncomplete, 0);
 		try
 		{
-			if (!isolate) Hardware.GcuEcMode.StopIsolationGuard();
+			if (!isolate) Hardware.TongfangControlModeService.StopIsolationGuard();
 			return await ChangeUiIsolationAsync(isolate);
 		}
 		finally
 		{
 			Volatile.Write(ref ecTakeoverChanging, 0);
-			Hardware.GcuEcMode.RefreshIsolationGuard();
+			Hardware.TongfangControlModeService.RefreshIsolationGuard();
 		}
 	}
 
 	internal static async Task<OperationResult> SetEcTakeoverAsync(bool takeOver)
 	{
-		if (!CanIsolate || !Hardware.GcuEcMode.IsEcMode)
+		if (!CanIsolate || !UsesLocalControl)
 			return new(false, Strings.OffConsoleNotDetected, 0);
 		if (Interlocked.Exchange(ref ecTakeoverChanging, 1) != 0)
 			return new(false, Strings.OffConsoleElevationIncomplete, 0);
@@ -462,9 +470,12 @@ public static class OfficialConsoleIsolation
 		{
 			return await System.Threading.Tasks.Task.Run(() =>
 			{
-				if (!takeOver) Hardware.GcuEcMode.StopIsolationGuard();
+				if (!takeOver) Hardware.TongfangControlModeService.StopIsolationGuard();
 				lock (StateLock)
 				{
+					if (!takeOver && Hardware.BackendRouter.CurrentIdentity.Xingyao14Family
+						&& !Hardware.XingyaoFanCurve.ReleaseForOfficialConsole())
+						return new OperationResult(false, "风扇自动控制恢复未确认", 0);
 					AppConfig.Set(EcTakeoverKey, takeOver ? 1 : 0);
 					AppConfig.Flush();
 					if (takeOver)
@@ -483,10 +494,10 @@ public static class OfficialConsoleIsolation
 		finally
 		{
 			Volatile.Write(ref ecTakeoverChanging, 0);
-			if (takeOver && !EcReadOnly && ecTakeoverReady)
-				Hardware.GcuEcExperimental.TryEnableHotkeyNotify();
+			if (takeOver && !EcReadOnly && ecTakeoverReady && !Hardware.BackendRouter.CurrentIdentity.Xingyao14Family)
+				Hardware.TongfangEcControl.TryEnableHotkeyNotify();
 			NotifyEcTakeoverStateChanged();
-			Hardware.GcuEcMode.RefreshIsolationGuard();
+			Hardware.TongfangControlModeService.RefreshIsolationGuard();
 		}
 	}
 
@@ -539,7 +550,7 @@ public static class OfficialConsoleIsolation
 	public static void StartGuardIfNeeded()
 	{
 		StopGuard();
-		if (!CanIsolate || (Hardware.GcuEcMode.IsEcMode && !EcTakeoverRequested)) return;
+		if (!CanIsolate || (UsesLocalControl && !EcTakeoverRequested)) return;
 		IsolationSnapshot? isolationSnapshot = TryReadSnapshot();
 		if (isolationSnapshot == null || !isolationSnapshot.Isolated)
 		{
@@ -1450,9 +1461,9 @@ public static class OfficialConsoleIsolation
 		catch
 		{
 		}
-		// 2) MSIX 包**注册状态**：与安装器 Install-Gcu.ps1 的 Get-AppxPackage 同判据。
+		// 2) MSIX 包注册状态：与安装器 Install-Gcu.ps1 的 Get-AppxPackage 同判据。
 		//    WindowsApps\CCU.WinUI_* 目录存在只说明有文件残留（旧版本没清干净），不代表包已注册，
-		//    所以不再拿"目录存在"当判据（2026-10-06 耀世 25 5080 实测反馈）。
+		//    所以不再拿"目录存在"当判据（ 耀世 25 5080 实测反馈）。
 		bool? registered = null;
 		try
 		{
@@ -1502,9 +1513,9 @@ public static class OfficialConsoleIsolation
 	}
 
 	/// <summary>
-	/// 2026-10-06：查询官方控制台（CCU.WinUI*）的 AppX **包注册状态**，等价于安装器脚本
+	/// 查询官方控制台（CCU.WinUI*）的 AppX 包注册状态，等价于安装器脚本
 	/// Install-Gcu.ps1 里的 Get-AppxPackage。只有包真的已注册才算"仍有厂商 GCU 环境"；
-	/// WindowsApps 下的目录/文件残留一律不算。返回 null 表示本机拿不到 AppX 状态（调用方回退注册表）。
+	/// WindowsApps 下的目录/文件残留一律不算。返回 null 表示当前设备拿不到 AppX 状态（调用方回退注册表）。
 	/// </summary>
 	private static bool? TryQueryRegisteredOfficialPackage()
 	{
@@ -1538,7 +1549,7 @@ public static class OfficialConsoleIsolation
 	}
 
 	/// <summary>
-	/// 只读：WindowsApps 下是否有官方控制台的**目录残留**。只用于日志解释，不参与"是否已安装"判定。
+	/// 只读：WindowsApps 下是否有官方控制台的目录残留。只用于日志解释，不参与"是否已安装"判定。
 	/// </summary>
 	private static void LogWindowsAppsResidueIfAny()
 	{
@@ -1643,7 +1654,7 @@ public static class OfficialConsoleIsolation
 
 	/// <summary>
 	/// EC 模式对齐（启动与运行期都可调用）：关掉官方界面进程，GCU 服务停止并把启动类型改为禁用（开机不再自启）。
-	/// <para>⛔ 不看"已经处理过"的标记：官方控制台会自己重启，这里每次都按实际状态核对。</para>
+	/// <para> 不看"已经处理过"的标记：官方控制台会自己重启，这里每次都按实际状态核对。</para>
 	/// </summary>
 	public static (bool Ok, string Detail) EnsureEcModeIsolation()
 	{
@@ -1671,12 +1682,12 @@ public static class OfficialConsoleIsolation
 						touched++;
 					}
 				}
-				if (GcuRuntimeRunning()) Hardware.GcuEcMode.StopGcuNow();
+				if (GcuRuntimeRunning()) Hardware.TongfangControlModeService.StopGcuNow();
 				bool gcuLeft = GcuRuntimeRunning() || StartupGcuServices.Value.Any(name => GetServiceState(name) != ServiceStopped);
 				bool uiLeft = IsOfficialUiRunning();
 				string detail = "关界面=" + killed + " · 处理服务=" + touched + "/" + entries.Count
 					+ " · 仍有界面=" + uiLeft + " 仍有服务=" + gcuLeft;
-				Logger.WriteLine("[official-console] EC 模式对齐：" + detail);
+				Logger.WriteLine("[official-console] TongfangEC 对齐：" + detail);
 				ecTakeoverReady = !uiLeft && !gcuLeft && touched == entries.Count;
 				NotifyEcTakeoverStateChanged();
 				return (ecTakeoverReady, detail);
@@ -1685,13 +1696,13 @@ public static class OfficialConsoleIsolation
 			{
 				ecTakeoverReady = false;
 				NotifyEcTakeoverStateChanged();
-				Logger.WriteLine("[official-console] EC 模式对齐失败：" + ex.GetType().Name + " " + ex.Message);
+				Logger.WriteLine("[official-console] TongfangEC 对齐失败：" + ex.GetType().Name + " " + ex.Message);
 				return (false, ex.GetType().Name + " " + ex.Message);
 			}
 		}
 	}
 
-	/// <summary>GCU 模式：已开启隔离时只关官方界面进程，不动 GCU 服务。</summary>
+	/// <summary>TongfangGCU：已开启隔离时只关官方界面进程，不动 GCU 服务。</summary>
 	public static (bool Ok, string Detail) EnsureGcuModeUiIsolation()
 	{
 		lock (StateLock)
@@ -1705,7 +1716,7 @@ public static class OfficialConsoleIsolation
 			string detail = "关界面=" + killed + " · 仍有界面=" + uiLeft;
 			if (killed > 0 || uiLeft)
 			{
-				Logger.WriteLine("[official-console] GCU 模式界面对齐：" + detail);
+				Logger.WriteLine("[official-console] TongfangGCU 界面对齐：" + detail);
 			}
 			return (!uiLeft, detail);
 		}
@@ -1764,7 +1775,7 @@ public static class OfficialConsoleIsolation
 					}
 				}
 				File.Delete(EcPausePath);
-				Logger.WriteLine("[gcu-svc] GCU 模式 ⇒ 恢复 GCU 服务 " + changed + " 项");
+				Logger.WriteLine("[gcu-svc] TongfangGCU ⇒ 恢复 GCU 服务 " + changed + " 项");
 				return (true, "已恢复 " + changed + " 项");
 			}
 			catch (Exception ex)

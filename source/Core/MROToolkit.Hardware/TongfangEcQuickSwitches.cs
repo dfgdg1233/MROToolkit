@@ -9,7 +9,7 @@ namespace MROToolkit.Hardware;
 // 机型适配参考：OpenRevo (https://github.com/faintonce/open-revo, GPL-3.0)。
 
 /// <summary>
-/// 同方 EC 通用快捷开关位：Fn 锁、摄像头、Win 键锁、关机 USB 给电、来电自启、强冷。
+/// 同方 EC 通用快捷开关位：Fn 锁、摄像头、Win 键锁、Copilot 键锁、关机 USB 给电、来电自启、强冷。
 /// <para>这套地址表同方机器和 NUC/UMI 是同一套（不是 NUC 独有），区别只在「这块 EC 是不是同方那一支」。</para>
 /// <para>宝龙达那支 EC 地址表不同，同一位不是同一个功能 ⇒ 走各自的厂商通道或声明为 none。</para>
 /// </summary>
@@ -42,6 +42,7 @@ internal static class TongfangEcQuickSwitches
             "camera" => "同方 EC 0x" + CameraCutoffAddress.ToString("X") + " bit3",
             "usb" => "同方 EC 0x" + TriggerAddress.ToString("X") + " bit4",
             "acrecovery" => "同方 EC 0x" + AcRecoveryAddress.ToString("X") + " bit3",
+            "copilot" => "同方 EC 0x" + CopilotAddress.ToString("X") + " bit2",
             "fanboost" => "同方 EC 0x" + FanBoostAddress.ToString("X") + " bit6",
             _ => "同方 EC（未登记位）",
         };
@@ -263,7 +264,7 @@ internal static class TongfangEcQuickSwitches
     {
         confirmed = false;
         // ① 合成 Win+Ctrl+F24（由 Windows 的 Precision Touchpad 状态机执行开关）→ ② Windows 设置同款 API。
-        // ⛔ 触摸板开关不写 EC：0x7A6 bit3 不是开关位（开机就是 0x29，触摸板照样能用），
+        //  触摸板开关不写 EC：0x7A6 bit3 不是开关位（开机就是 0x29，触摸板照样能用），
         // 读改写它会改掉固件刚写好的位，Fn 组合会被判成别的功能（实测表现为麦克风静音）。
         bool known = ReadPtpRegistry(out bool ptpNow);
         if (known && ptpNow == on)
@@ -295,16 +296,16 @@ internal static class TongfangEcQuickSwitches
             Logger.WriteLine($"[touchpad] Windows API PTP={confirmed}（{systemDetail}）· 不写 EC");
             return confirmed;
         }
-        // ⛔ 不再写 EC 兜底：触摸板没有 EC 开关位，写下去只会串掉固件位。
+        //  不再写 EC 兜底：触摸板没有 EC 开关位，写下去只会串掉固件位。
         Logger.WriteError($"[touchpad] 两路都不可用（{systemDetail}）· 不写 EC，放弃本次下发");
         return false;
     }
 
     /// <summary>
     /// 合成 <c>Win + Ctrl + F24</c>。
-    /// <para>官方控制台 <c>DeviceSwitchItem.TriggerTouchpad()</c> 就是发这个组合（同方机器通用），
-    /// 触摸板开关由 Windows 处理，结果会写回 <c>PTP Status\Enabled</c>，我们据此回读确认。</para>
-    /// <para>⚠️ 只调 Windows 公开 API，⛔ 不碰 EC、⛔ 不碰厂商寄存器。</para>
+    /// <para>官方控制台 <c>DeviceSwitchItem.TriggerTouchpad</c> 就是发这个组合（同方机器通用），
+    /// 触摸板开关由 Windows 处理，结果会写回 <c>PTP Status\Enabled</c>，程序据此回读确认。</para>
+    /// <para> 只调 Windows 公开 API，不碰 EC、不碰厂商寄存器。</para>
     /// </summary>
     private static void SendTouchpadHotkey()
     {
@@ -402,21 +403,85 @@ internal static class TongfangEcQuickSwitches
         return confirmed;
     }
 
+    private const string CopilotMemoryKey = "copilot_lock";
+
     /// <summary>Copilot 键锁：读改写 0x728 bit2，只动这一位。</summary>
     internal static bool TrySetCopilot(bool on, out bool confirmed)
     {
         confirmed = false;
-        if (!TryRead(CopilotAddress, out int current))
+        if (!TongfangCopilotKey.IsSupported()
+            || !Allowed("copilot")
+            || DeclarationRuntime.FeatureBlocked("quickSwitch", "ec"))
         {
             return false;
         }
-        int target = on ? (current | CopilotBit) : (current & ~CopilotBit);
-        if (!TryWrite(CopilotAddress, target))
+        lock (TurboSubModeWmi.Ec1832Gate)
         {
-            return false;
+            if (!TryRead(CopilotAddress, out int current))
+            {
+                return false;
+            }
+            int target = on ? (current | CopilotBit) : (current & ~CopilotBit);
+            if (target != current && !TryWrite(CopilotAddress, target))
+            {
+                return false;
+            }
+            confirmed = TryRead(CopilotAddress, out int after) && ((after & CopilotBit) != 0) == on;
         }
-        confirmed = TryRead(CopilotAddress, out int after) && ((after & CopilotBit) != 0) == on;
+        if (confirmed)
+        {
+            RememberCopilot(on);
+        }
         return confirmed;
+    }
+
+    private static void RememberCopilot(bool on)
+    {
+        AppConfig.Set(CopilotMemoryKey, on ? 1 : 0);
+        AppConfig.Flush();
+    }
+
+    /// <summary>
+    /// 开机按记忆重下发 Copilot 键锁：仅用户设置过时重放，未设置过不碰硬件。
+    /// </summary>
+    internal static bool ApplyPersistedCopilot(MechrevoHw hw)
+    {
+        if (!TongfangCopilotKey.IsSupported()
+            || !Allowed("copilot")
+            || DeclarationRuntime.FeatureBlocked("quickSwitch", "ec"))
+        {
+            return false;
+        }
+        if (!AppConfig.Exists(CopilotMemoryKey))
+        {
+            return false;
+        }
+        bool want = AppConfig.Get(CopilotMemoryKey, 0) != 0;
+        lock (TurboSubModeWmi.Ec1832Gate)
+        {
+            if (!TryRead(CopilotAddress, out int current))
+            {
+                return false;
+            }
+            bool now = (current & CopilotBit) != 0;
+            if (now == want)
+            {
+                hw.QuickSwitches["copilot"] = want;
+                return true;
+            }
+            int target = want ? (current | CopilotBit) : (current & ~CopilotBit);
+            if (!TryWrite(CopilotAddress, target))
+            {
+                return false;
+            }
+            bool confirmed = TryRead(CopilotAddress, out int after) && (((after & CopilotBit) != 0) == want);
+            if (confirmed)
+            {
+                hw.QuickSwitches["copilot"] = want;
+            }
+            Logger.WriteLine($"[copilot] 开机重下发 Copilot 键锁：0x{current:X2}⇒0x{target:X2} · 确认={confirmed}");
+            return confirmed;
+        }
     }
 
     internal static bool TrySetFanBoost(bool on, out bool confirmed)
@@ -550,7 +615,7 @@ internal static class TongfangEcQuickSwitches
 
     private static bool TryReadDriverBit(int address, int mask, out bool on)
     {
-        bool read = AcpiDriverEc.TryReadByte(address, out byte value);
+        bool read = TongfangEcAccess.TryReadByte(address, out byte value);
         on = read && (value & mask) != 0;
         return read;
     }
@@ -573,7 +638,7 @@ internal static class TongfangEcQuickSwitches
         {
             hw.QuickSwitches["winkey"] = (win & WinKeyBit) != 0;
         }
-        // 触摸板状态：本机有厂商通道（功能号 12）时以它为准（见 BaolongdaStateSnapshot），
+        // 触摸板状态：当前设备有厂商通道（功能号 12）时以它为准（见 BaolongdaStateSnapshot），
         // 否则只认 Windows PTP；0x7A6 bit3 不是触摸板开关位（见 TrySetTouchpad 注释）。
         if (!hw.UsesBaolongda && ReadPtpRegistry(out bool ptpEnabled))
         {
@@ -582,6 +647,10 @@ internal static class TongfangEcQuickSwitches
         if (TryRead(AcRecoveryAddress, out int ac))
         {
             hw.QuickSwitches["acrecovery"] = (ac & AcRecoveryBit) != 0;
+        }
+        if (TongfangCopilotKey.IsSupported() && TryRead(CopilotAddress, out int copilot))
+        {
+            hw.QuickSwitches["copilot"] = (copilot & CopilotBit) != 0;
         }
         if (TryRead(FanBoostAddress, out int fb))
         {
@@ -593,7 +662,7 @@ internal static class TongfangEcQuickSwitches
 
     private static bool TryRead(int address, out int value)
     {
-        if (AcpiDriverEc.TryReadByte(address, out byte b))
+        if (TongfangEcAccess.TryReadByte(address, out byte b))
         {
             value = b;
             return true;
@@ -607,7 +676,7 @@ internal static class TongfangEcQuickSwitches
         return false;
     }
 
-    /// <summary>这个开关在本机是否允许写：声明为 none 或未适配机型一律不允许。</summary>
+    /// <summary>这个开关在当前设备是否允许写：声明为 none 或未适配机型一律不允许。</summary>
     private static bool Allowed(string feature)
     {
         // 未适配机型：EC 位一律不写（摄像头有 Windows PnP 主通道，入口照旧可用）。
@@ -635,6 +704,7 @@ internal static class TongfangEcQuickSwitches
                 "[quick] 该机型 EC 地址表与同方不同 ⇒ 拒绝写 0x" + address.ToString("X"));
             return false;
         }
-        return AcpiDriverEc.TryWriteByte(address, value) || EcPortIo.TryWriteByte(address, value);
+        return TongfangEcAccess.TryWriteByte(address, (byte)value)
+            || EcPortIo.TryWriteByte(address, value);
     }
 }

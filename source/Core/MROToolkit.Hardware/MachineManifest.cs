@@ -10,7 +10,7 @@ public enum ChannelDecisionKind
 {
 	/// <summary>声明表没提这个功能 ⇒ 按各功能原有探测，不受影响。</summary>
 	NotDeclared,
-	/// <summary>本机型明确没有这个功能（写成 <c>none</c>）。</summary>
+	/// <summary>当前设备型明确没有这个功能（写成 <c>none</c>）。</summary>
 	Absent,
 	/// <summary>声明走别的通道，但该通道在本版本还没实现。</summary>
 	UnsupportedChannel,
@@ -32,7 +32,7 @@ public readonly record struct ChannelDecision(ChannelDecisionKind Kind, string D
 /// <summary>取通道定义时要问的机型事实（由调用方从机型识别结果填，不依赖后端）。</summary>
 public readonly record struct ManifestQuery(string? Board, string? Model, string? PlatformCode)
 {
-	/// <summary>本机确实开放本地 EC 模式（走 GCU 或本地实现还没做时为 false）。</summary>
+	/// <summary>当前设备确实开放本地 EC 模式（走 GCU 或本地实现还没做时为 false）。</summary>
 	public bool LocalEcAvailable { get; init; }
 
 	/// <summary>同方家族（含无界 X、UMI）。</summary>
@@ -41,27 +41,34 @@ public readonly record struct ManifestQuery(string? Board, string? Model, string
 	/// <summary>宝龙达白名单：必须排除，永远拿不到同方通道。</summary>
 	public bool BaolongdaWhitelisted { get; init; }
 
-	/// <summary>星耀 14（本地 WMAA）与星耀 15、无界 LNL（暂挂 GCU）：都不走同方通道。</summary>
+	/// <summary>不使用同方通道的产品线。</summary>
 	public bool NonTongfangFamily { get; init; }
 
 	/// <summary>EC 0x0740 项目号；未读到时为 -1。</summary>
 	public int EcProjectId { get; init; } = -1;
+
+	/// <summary>处理器厂商（CPU 厂商约束）；默认取当前机器。</summary>
+	internal CpuVendorKind ProcessorVendor { get; init; } = CpuVendor.Kind;
 }
 
-/// <summary>机型匹配条件：平台码 / 板号前缀 / 型号关键字，任一命中即算命中。</summary>
+/// <summary>
+/// 机型匹配条件：平台码 / 板号前缀 / 型号关键字 / BIOS 前缀 / EC 项目号，任一命中即算命中；
+/// <see cref="CpuVendors" /> 非空时是整条声明的硬约束（厂商不在列表里一律不命中）。
+/// </summary>
 public sealed class ManifestMatch
 {
 	private static readonly IReadOnlyList<string> Empty = Array.Empty<string>();
 
 	public ManifestMatch(IReadOnlyList<string>? platformCodes = null, IReadOnlyList<string>? boardPrefixes = null,
 		IReadOnlyList<string>? modelKeywords = null, IReadOnlyList<string>? biosPrefixes = null,
-		IReadOnlyList<int>? ecProjectIds = null)
+		IReadOnlyList<int>? ecProjectIds = null, IReadOnlyList<string>? cpuVendors = null)
 	{
 		PlatformCodes = platformCodes ?? Empty;
 		BoardPrefixes = boardPrefixes ?? Empty;
 		ModelKeywords = modelKeywords ?? Empty;
 		BiosPrefixes = biosPrefixes ?? Empty;
 		EcProjectIds = ecProjectIds ?? Array.Empty<int>();
+		CpuVendors = cpuVendors ?? Empty;
 	}
 
 	public IReadOnlyList<string> PlatformCodes { get; }
@@ -76,12 +83,24 @@ public sealed class ManifestMatch
 	/// <summary>EC 0x0740 项目号。</summary>
 	public IReadOnlyList<int> EcProjectIds { get; }
 
+	/// <summary>处理器厂商约束（如 <c>["Intel"]</c>）；空 = 不限厂商。</summary>
+	public IReadOnlyList<string> CpuVendors { get; }
+
 	public bool IsEmpty => PlatformCodes.Count == 0 && BoardPrefixes.Count == 0 && ModelKeywords.Count == 0
-		&& BiosPrefixes.Count == 0 && EcProjectIds.Count == 0;
+		&& BiosPrefixes.Count == 0 && EcProjectIds.Count == 0 && CpuVendors.Count == 0;
 
 	/// <summary>命中返回命中的那一条依据（写日志用），未命中原样返回 null。</summary>
-	public string? Hit(string? board, string? model, string? platformCode, string? bios = null, int ecProjectId = -1)
+	public string? Hit(string? board, string? model, string? platformCode, string? bios = null, int ecProjectId = -1) =>
+		Hit(board, model, platformCode, bios, ecProjectId, CpuVendorKind.Unknown);
+
+	/// <summary>带处理器厂商约束的匹配入口（内部使用；<see cref="CpuVendors" /> 为空时厂商不参与判定）。</summary>
+	internal string? Hit(string? board, string? model, string? platformCode, string? bios, int ecProjectId,
+		CpuVendorKind vendor)
 	{
+		if (CpuVendors.Count > 0 && !MatchesVendor(vendor))
+		{
+			return null;
+		}
 		if (ecProjectId >= 0)
 		{
 			foreach (int projectId in EcProjectIds)
@@ -126,11 +145,24 @@ public sealed class ManifestMatch
 		}
 		return null;
 	}
+
+	private bool MatchesVendor(CpuVendorKind vendor)
+	{
+		string vendorName = vendor.ToString();
+		foreach (string required in CpuVendors)
+		{
+			if (string.Equals(required, vendorName, StringComparison.OrdinalIgnoreCase))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 }
 
 /// <summary>
-/// 一条机型声明：匹配条件 + 共享档案名 + 本机型自己的通道覆盖。
-/// <para>合并结果 = <c>channelProfiles[Profile]</c> ← 本机型覆盖；覆盖写 <c>none</c> 表示本机型没有该功能。</para>
+/// 一条机型声明：匹配条件 + 共享档案名 + 当前设备型自己的通道覆盖。
+/// <para>合并结果 = <c>channelProfiles[Profile]</c> ← 当前设备型覆盖；覆盖写 <c>none</c> 表示当前设备型没有该功能。</para>
 /// </summary>
 public sealed class MachineManifest
 {
@@ -148,12 +180,12 @@ public sealed class MachineManifest
 
 	public string Id { get; }
 
-	/// <summary>共享档案名；为空表示本机型完全不引用同方通用定义（例如星耀、宝龙达）。</summary>
+	/// <summary>共享档案名；为空表示当前设备型完全不引用同方通用定义（例如星耀、宝龙达）。</summary>
 	public string? Profile { get; }
 
 	public ManifestMatch Match { get; }
 
-	/// <summary>本机型自己写的差异（只在声明表里有，已合并进 <see cref="P" />）。</summary>
+	/// <summary>当前设备型自己写的差异（只在声明表里有，已合并进 <see cref="P" />）。</summary>
 	public IReadOnlyDictionary<string, ChannelBinding> Overrides { get; }
 
 	public IReadOnlyDictionary<string, ChannelBinding> Channels { get; }
@@ -176,7 +208,7 @@ public sealed class MachineManifest
 
 	/// <summary>
 	/// 机型覆盖项与档案定义合并：覆盖项只写"要改的那几个参数"，其余参数（以及通道名）沿用档案。
-	/// <para>⚠️ 没有档案（本机型自带实现）时原样返回覆盖项。</para>
+	/// <para> 没有档案（当前设备型自带实现）时原样返回覆盖项。</para>
 	/// </summary>
 	public static ChannelBinding Merge(ChannelBinding profileBinding, ChannelBinding overridden)
 	{
@@ -197,7 +229,7 @@ public sealed class MachineManifest
 	}
 
 	/// <summary>
-	/// 判定某功能在本机型能不能用：没声明 ⇒ 交回原有探测；声明 <c>none</c> ⇒ 明确不可用；
+	/// 判定某功能在当前设备型能不能用：没声明 ⇒ 交回原有探测；声明 <c>none</c> ⇒ 明确不可用；
 	/// 声明走别的通道 ⇒ 本版本没实现该通道，同样不可用；声明走 <paramref name="supportedChannel" /> ⇒ 可用。
 	/// </summary>
 	public ChannelDecision Decide(string feature, params string[] supportedChannels)

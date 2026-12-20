@@ -1,6 +1,6 @@
 # MROToolkit 插件宿主修改与 CCXEnhanced 发行包
 
-本 fork 基于 [xmsjx/MROToolkit](https://github.com/xmsjx/MROToolkit)（GPL-3.0-only），在上游 `0.1.0` 源码上增加了通用插件宿主与宿主调校桥接。
+本 fork 基于 [xmsjx/MROToolkit](https://github.com/xmsjx/MROToolkit)（GPL-3.0-only），当前基于上游 `dev` 的 `0.1.1alpha9`（提交 `375bba47`）合并了通用插件宿主与宿主调校桥接。
 `release/CCXEnhanced/` 是可直接安装的 `CCXEnhanced` 插件二进制发行包；插件源码不包含在本仓库中。
 
 ## 1. 宿主改动
@@ -13,8 +13,9 @@
   - 提供传感器读取、Ryzen SMU 功耗墙读写、全核 CO、GPU 偏移与显存/核心锁频的桥接；
   - 插件写入成功后，同步更新 MROToolkit 当前自定义档配置（`Pl1=STAPM`、`Pl2=Slow`、`Pl4=Fast`、`TccTarget`、`GpuCoreOffset`/`GpuOverclockOn`）。
 - `App.xaml.cs`、`MainWindow.xaml(.cs)`、`MainWindow.Pages.cs`：启动时加载插件、动态添加导航按钮、插件页面宿主、退出时关闭插件。
+- `MainWindow.xaml.cs`：修正插件页关闭时的缓存键，改用 `"plugin:" + key`，与 `ReleasePageView` 的前缀判断一致。
 - `Services/CpuTuningService.cs`：新增 `Changed` 事件，用于主程序与插件之间的 CO/调校状态同步。
-- `MROToolkit.csproj`：版本提升为 `0.1.1`（程序集版本 `0.1.1.0`），与当前 `CCXEnhanced` 插件二进制所引用的 MROToolkit 程序集版本一致。
+- `MROToolkit.csproj`：沿用上游 `0.1.1alpha9` 的版本信息，程序集版本为 `0.1.1.0`，与当前 `CCXEnhanced` 插件二进制所引用的 MROToolkit 程序集版本一致。
 - `.gitignore`：将根目录 `plugins/` 规则改为 `/plugins/`，使 `source/Desktop/Plugins/` 可入库。
 
 插件系统不依赖任何第三方宿主进程；所有硬件能力都通过 MROToolkit 自身已有的 PawnIO/RyzenSMU、CpuTuningService、MechrevoHw（NVAPI）与 NvidiaGpuControl（nvidia-smi）通道完成。
@@ -40,15 +41,16 @@
 > CCXEnhanced 二进制要求 MROToolkit 主程序集版本为 `0.1.1.0`。本仓库构建出的宿主即为 `0.1.1.0`。
 
 1. 安装 .NET 10 SDK（仅构建宿主时需要）。
-2. 在本仓库根目录构建宿主：
+2. 在本仓库根目录构建宿主。alpha9 桌面项目依赖固定的 TopLapRGB 源码，可先准备上游 CI 使用的提交 `4b0c154f5494e5fdd0dec4a5da6e2ba59ed1a511`，再执行：
 
    ```powershell
-   dotnet build source/Desktop/MROToolkit.csproj -c Release -p:EnableSourceControlManagerQueries=false
+   dotnet publish source/Desktop/MROToolkit.csproj -c Release -o ci-publish `
+     -p:TopLapRgbRoot="C:\path\to\TopLapRGB\" -p:NoWarn=WFO1000%3BCA1416
    ```
 
-   `EnableSourceControlManagerQueries=false` 用于本地采用 SHA-256 对象格式的 Git 仓库；普通克隆可省略。
+   上游 `0.1.1alpha9` 还会要求 `Microsoft.AspNetCore.App 10.0` 运行时；仅安装 .NET Desktop Runtime 不足以启动该版本的宿主。
 3. 先完全退出正在运行的 MROToolkit：点击界面左下角「退出」。**只点窗口右上角关闭按钮只是最小化/隐藏到托盘，不会退出进程。**
-4. 将第 2 步输出目录（`source/Desktop/bin/Release/net10.0-windows10.0.19041.0`）中的文件覆盖到现有 MROToolkit 安装目录（通常为 `C:\Program Files\MROToolkit`），**保留**安装目录原有的 `Assets`、`Fonts`、`GCU`、`Language`、`Resources`、`PawnIO`、`UWACPIDriver` 等目录。
+4. 将第 2 步输出目录（上例为 `ci-publish`）中需要更新的文件复制到现有 MROToolkit 安装目录（通常为 `C:\Program Files\MROToolkit`），**保留**安装目录原有的 `Assets`、`Fonts`、`GCU`、`Language`、`Resources`、`PawnIO`、`UWACPIDriver` 等目录。只更新本 fork 修改过的宿主文件时，至少需要替换 `MROToolkit.dll`（连同同名的 `.pdb` 便于排查）；不要用整个发布目录覆盖官方安装目录中已有的 `TopLapRgb`、`PawnIO` 等资源布局。
 5. 将 `release/CCXEnhanced` 整个目录复制为 `<MROToolkit安装目录>\Plugins\CCXEnhanced`。
 6. 重新启动 MROToolkit，左侧导航出现「CCX 增强」即安装成功。
 
@@ -86,5 +88,6 @@ MROToolkit 推荐连接官方 `GCUBridge` 服务（端口 13688）；它提供�
 
 ## 7. 验证情况
 
-- 宿主在 Windows 11 / .NET 10 下编译通过（0 错误），在 `reveng\fork_test` 以合并后的 0.1.1alpha5 运行资源启动，成功加载 CCXEnhanced 并完成开机自动应用；
-- 官方安装版 0.1.1alpha5（程序集版本同为 0.1.1.0）也能加载该插件，已实测模式切换、调校、CO、GPU 锁频/偏移、遥测、基准测试、自动调校与退出清理。
+- 合并了插件宿主的 `0.1.1alpha9` 宿主在 Windows 11 / .NET SDK 10.0.405 下编译通过（0 错误）。
+- 在官方 `0.1.1alpha9` 安装版（程序集版本 `0.1.1.0`）上实测：合并后的宿主成功加载 `CCXEnhanced 0.1.1.0`，「CCX 增强」页面可以打开，调校控件与读数正常，「重新读取当前状态」可用；开机自动应用成功（CO=-30、STAPM 40W、Slow 44W、Fast 48W、Tctl 90°C、GPU 锁频 2610MHz），并通过 3 分钟稳定检查后解除保护标记。
+- 警告：官方 alpha9 安装器会覆盖 `MROToolkit.dll`，导致本 fork 的插件宿主丢失；重新安装或升级官方版本后，需要用本仓库源码重新构建并部署宿主。

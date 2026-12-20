@@ -3,11 +3,11 @@ using System;
 namespace MROToolkit.Hardware
 {
     /// <summary>
-    /// 风扇域的**单一家族分派点**。
+    /// 风扇域的单一家族分派点。
     /// <para>原先"读转速 / 读占空比 / 开强冷"这三件事在服务层和界面层各自判断机型
     /// （宝龙达 / NUC·UMI / 无界 / 同方 EC 各一支），同一套语义写了两三遍，判据容易漂。
     /// 这里把分派收成一处：上层只说"读风扇""开强冷"，由本类决定走哪条通道。</para>
-    /// <para>⚠️ 本类只做分派，不复制任何实现：每个分支仍调用既有的通道实现。</para>
+    /// <para> 本类只做分派，不复制任何实现：每个分支仍调用既有的通道实现。</para>
     /// </summary>
     internal static class FanChannel
     {
@@ -33,7 +33,9 @@ namespace MROToolkit.Hardware
             WujieTable,
             NucUmiLocal,
             BaolongdaLocal,
-            Ip3
+            Ip3,
+            Emdoor,
+            Wujie16Pro
         }
 
         internal static Family FamilyOf(MechrevoHw hw)
@@ -43,6 +45,11 @@ namespace MROToolkit.Hardware
                 return Family.Gcu;
             }
             if (hw.IsIp3Mold) return Family.Ip3;
+            if (hw.IsEmdoorEwmiMachine) return Family.Emdoor;
+            if (hw.UsesWujie16ProWmi || BackendRouter.CurrentIdentity.Wujie16ProFamily)
+            {
+                return Family.Wujie16Pro;
+            }
             if (hw.UsesBaolongda)
             {
                 return Family.BaolongdaLocal;
@@ -67,6 +74,8 @@ namespace MROToolkit.Hardware
                 Family.NucUmiLocal => "NUC/UMI 本机",
                 Family.TongfangEc => "同方 EC",
                 Family.Ip3 => "IP3 LPC",
+                Family.Emdoor => "Emdoor EWMI",
+                Family.Wujie16Pro => "无界 16 Pro LPC",
                 _ => "同方 GCU"
             };
         }
@@ -82,10 +91,20 @@ namespace MROToolkit.Hardware
             }
             try
             {
+                if (hw.IsEmdoorEwmiMachine)
+                {
+                    EmdoorEwmiSnapshot? snapshot = hw.EmdoorSnapshot;
+                    if (snapshot == null || Environment.TickCount64 - snapshot.TakenAt > 10000) return false;
+                    bool mainOk = snapshot.TryGetFan(0, out mainRpm);
+                    bool secondaryOk = snapshot.TryGetFan(1, out secondaryRpm);
+                    return mainOk || secondaryOk;
+                }
                 if (hw.IsIp3Mold)
                     return hw.TryReadIp3FanSpeeds(out mainRpm, out secondaryRpm);
+                if (BackendRouter.CurrentIdentity.WujieLnlFamily)
+                    return hw.TryReadTongfangEcFanSpeeds(out mainRpm, out secondaryRpm);
 
-                // 声明表给了本机转速字地址就按它读；读不到再走下面的机型分支（不改变既有通路）。
+                // 声明表给了当前设备转速字地址就按它读；读不到再走下面的机型分支（不改变既有通路）。
                 if (EcFanRpm.TryRead(out int declaredMain, out int declaredSecond))
                 {
                     mainRpm = declaredMain;
@@ -100,8 +119,10 @@ namespace MROToolkit.Hardware
                         return hw.TryReadWujieEcFanSpeeds(out mainRpm, out secondaryRpm);
                     case Family.NucUmiLocal:
                         return UmiFanReader.TryReadFanRpm(out mainRpm, out secondaryRpm);
+                    case Family.Wujie16Pro:
+                        return hw.TryReadWujie16ProFanSpeeds(out mainRpm, out secondaryRpm);
                     default:
-                        return hw.TryReadGcuEcFanSpeeds(out mainRpm, out secondaryRpm);
+                        return hw.TryReadTongfangEcFanSpeeds(out mainRpm, out secondaryRpm);
                 }
             }
             catch (Exception ex)

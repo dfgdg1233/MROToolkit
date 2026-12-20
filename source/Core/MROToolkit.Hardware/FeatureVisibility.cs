@@ -23,17 +23,30 @@ public static class FeatureVisibility
 	internal static bool ControlModeCard(MechrevoHw? hw)
 	{
 		MachineIdentity identity = BackendRouter.CurrentIdentity;
-		return identity.TongfangFamily && !identity.Tongfang1020Family && !identity.IsIntelNuc
+		return AllowsControlModeSelection(identity)
 			&& !IsDeclaredAbsent("controlMode")
 			&& (hw?.SupportsControlModeSwitch ?? FeatureGate.ResolveSupportOrLegacy(
 				FeatureId.ControlModeSwitch, null, legacySupport: true));
 	}
+
+	/// <summary>是否提供 TongfangEC / TongfangGCU 控制模式选择（与路由策略同源）。</summary>
+	internal static bool AllowsControlModeSelection(MachineIdentity identity) =>
+		TongfangControlModeService.PolicyFor(identity).AllowsSwitch;
 
 	internal static bool ChargeLimitCard => XingyaoPmc2.IsXingyaoPlatform()
 		? !DeclarationRuntime.FeatureBlocked("chargeLimit", "pmc2")
 		: !DeclarationRuntime.FeatureBlocked("chargeLimit", "ec");
 
 	internal static bool ChargeLimitSliderAllowed => !ChargeGatePin.IsWujieLike();
+
+	internal static bool ChargeLimitSliderPlatformSupported
+	{
+		get
+		{
+			MachineIdentity identity = BackendRouter.CurrentIdentity;
+			return !identity.WujieLnlFamily && (identity.TongfangFamily || identity.IsIntelNuc);
+		}
+	}
 
 	internal static bool HideIp3FanCurvePage(MechrevoHw? hw) =>
 		(hw?.IsIp3Mold == true || BackendRouter.CurrentIdentity.WujieIp3)
@@ -93,6 +106,8 @@ public static class FeatureVisibility
 		try
 		{
 			if (CustomModeRoute.DeclaredNone) return false;
+			if (hw.IsEmdoorEwmiMachine) return true;
+			if (hw.UsesWujie16ProWmi) return true;
 			if (gcuConnected && hw.CustomProfileIndex >= 0) return true;
 
 			if (hw.IsIp3Mold)
@@ -106,13 +121,13 @@ public static class FeatureVisibility
 				return true;
 			}
 
-			// 走模式表的机型、走本机 SMU 的核显机型、宝龙达判据，各自有自己的自定义档通道。
+			// 走模式表的机型、走当前设备 SMU 的核显机型、宝龙达判据，各自有自己的自定义档通道。
 			if (hw.IsNucUmiFamily || hw.SmuCustomApu || hw.UsesBaolongda)
 			{
 				return true;
 			}
 
-			// 能力位：本机有任意一项可调就已经够开这个档。
+			// 能力位：当前设备有任意一项可调就已经够开这个档。
 			if (hw.Pl1Adjustable || hw.Pl2Adjustable || hw.Pl4Adjustable || hw.TccAdjustable || hw.GpuTgpAdjustable)
 			{
 				return true;
@@ -125,7 +140,7 @@ public static class FeatureVisibility
 				return true;
 			}
 
-			// 本机开了「电池下也允许调性能」时不禁用这个入口。
+			// 当前设备开了「电池下也允许调性能」时不禁用这个入口。
 			return AppConfig.Is("perf_allow_on_battery");
 		}
 		catch
@@ -134,7 +149,7 @@ public static class FeatureVisibility
 		}
 	}
 
-	/// <summary>自定义档里的 fPPT（PL4）行：只看本机有没有可写的 PL4 通道。</summary>
+	/// <summary>自定义档里的 fPPT（PL4）行：只看当前设备有没有可写的 PL4 通道。</summary>
 	public static bool Pl4Row(MechrevoHw hw)
 	{
 		if (hw == null)
@@ -150,14 +165,14 @@ public static class FeatureVisibility
 				return false;
 			}
 
-			// 无界这类走本机 SMU 的机型：PL2 行本身就是 fPPT（fast），PL4 没有独立写入通道，
+			// 无界这类走当前设备 SMU 的机型：PL2 行本身就是 fPPT（fast），PL4 没有独立写入通道，
 			// 再挂一行 fPPT 只是把同一条判据做成两个滑块（同值不同步）。
 			if (hw.WujieSmuApu)
 			{
 				return false;
 			}
 
-			// 能力位：本机能调 PL4。
+			// 能力位：当前设备能调 PL4。
 			if (hw.Pl4Adjustable)
 			{
 				return true;
@@ -170,7 +185,7 @@ public static class FeatureVisibility
 			}
 
 			// EC 直连判据的功耗配置：同方 EC 的 PL4 是独立一路，与有没有独显无关。
-			if (GcuEcExperimental.LocalPowerConfig
+			if (TongfangEcControl.LocalPowerConfig
 				&& !hw.UsesBaolongda
 				&& !hw.IsNucUmiFamily
 				&& !hw.SmuCustomApu)
@@ -186,7 +201,7 @@ public static class FeatureVisibility
 		}
 	}
 
-	/// <summary>显卡相关行（动态加速 / 基础 TGP / GPU 温度卡）：本机有独显才显示。</summary>
+	/// <summary>显卡相关行（动态加速 / 基础 TGP / GPU 温度卡）：当前设备有独显才显示。</summary>
 	public static bool DgpuRows(MechrevoHw hw)
 	{
 		if (hw == null)
@@ -209,7 +224,7 @@ public static class FeatureVisibility
 		}
 	}
 
-	/// <summary>强冷（风扇强化）：看本机有没有这一路，和有没有独显无关。</summary>
+	/// <summary>强冷（风扇强化）：看当前设备有没有这一路，和有没有独显无关。</summary>
 	public static bool FanBoost(MechrevoHw hw)
 	{
 		if (hw == null)
@@ -226,7 +241,7 @@ public static class FeatureVisibility
 				return false;
 			}
 
-			// 声明表明文写 none ⇒ 本机没有这一项，直接不显示（⛔ 不再回退到 hw 的旧判据）。
+			// 声明表明文写 none ⇒ 当前设备没有这一项，直接不显示（ 不再回退到 hw 的旧判据）。
 			return !DeclarationRuntime.FeatureBlocked("fanBoost", "ec");
 		}
 		catch
@@ -269,7 +284,8 @@ public static class FeatureVisibility
 	{
 		try
 		{
-			return hw != null && !hw.IsNucUmiFamily && CpuVendor.IsIntel && XingyaoPmc2.IsXingyaoPlatform();
+			return hw != null && !hw.IsNucUmiFamily
+				&& (hw.UsesWujie16ProWmi || (CpuVendor.IsIntel && XingyaoPmc2.IsXingyaoPlatform()));
 		}
 		catch
 		{

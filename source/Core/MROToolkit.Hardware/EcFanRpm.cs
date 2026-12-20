@@ -9,7 +9,7 @@ namespace MROToolkit.Hardware;
 /// </summary>
 internal static class EcFanRpm
 {
-	/// <summary>本机是否声明了转速字地址。</summary>
+	/// <summary>当前设备是否声明了转速字地址。</summary>
 	internal static bool InUse => !string.IsNullOrWhiteSpace(DeclarationRuntime.Param("fanRpm", "mainHigh"));
 
 	internal static int MainHigh => DeclarationRuntime.RegisterAddress("fanRpm", "mainHigh", 0x464);
@@ -19,6 +19,11 @@ internal static class EcFanRpm
 	internal static int SecondHigh => DeclarationRuntime.RegisterAddress("fanRpm", "secondHigh", 0x46C);
 
 	internal static int SecondLow => DeclarationRuntime.RegisterAddress("fanRpm", "secondLow", 0x46B);
+
+	private const int Tongfang1020MainHigh = 0x464;
+	private const int Tongfang1020MainLow = 0x465;
+	private const int Tongfang1020SecondHigh = 0x46C;
+	private const int Tongfang1020SecondLow = 0x46B;
 
 	/// <summary>
 	/// 读双扇转速。主扇读不到就返回 false（交给机型分支），副扇读不到时留 -1。
@@ -45,6 +50,23 @@ internal static class EcFanRpm
 		return true;
 	}
 
+	/// <summary>10/16/20 系固定双扇转速布局，供未命中声明时的 WMI/ACPIDriver 回退使用。</summary>
+	internal static bool TryReadTongfang1020(out int mainRpm, out int secondRpm)
+	{
+		mainRpm = -1;
+		secondRpm = -1;
+		if (!TryReadWord(Tongfang1020MainHigh, Tongfang1020MainLow, out int main))
+		{
+			return false;
+		}
+		mainRpm = main;
+		if (TryReadWord(Tongfang1020SecondHigh, Tongfang1020SecondLow, out int second))
+		{
+			secondRpm = second;
+		}
+		return true;
+	}
+
 	private static bool TryReadWord(int high, int low, out int rpm)
 	{
 		rpm = -1;
@@ -52,7 +74,7 @@ internal static class EcFanRpm
 		{
 			return false;
 		}
-		if (!AcpiDriverEc.TryReadByte(high, out byte h) || !AcpiDriverEc.TryReadByte(low, out byte l))
+		if (!TongfangEcAccess.TryReadPair(high, low, out byte h, out byte l))
 		{
 			return false;
 		}

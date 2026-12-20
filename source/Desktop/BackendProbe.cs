@@ -136,10 +136,11 @@ internal sealed class BackendProbe : IDisposable
         if (_hw is not { } hw) return null;
         if (!hw.IsConnected)
         {
+            bool? ecKeyboard = services?.Lighting.ResolveKeyboardSwitchState();
             // EC direct can sample Logo without a connected GCU or legacy backend.
             bool? ecLogo = allowOfflineEcLogo ? services?.Lighting.ResolveLogoSwitchState(null) : null;
-            return ecLogo.HasValue
-                ? new LightingSwitchSnapshot(null, null, false, null, ecLogo, null, null)
+            return ecKeyboard.HasValue || ecLogo.HasValue
+                ? new LightingSwitchSnapshot(ecKeyboard, ecKeyboard, false, null, ecLogo, null, null)
                 : null;
         }
         bool? ecPower = services?.Lighting.ResolveKeyboardSwitchState();
@@ -210,12 +211,15 @@ internal sealed class BackendProbe : IDisposable
     {
         try
         {
+            if (_hw?.IsEmdoorEwmiMachine == true && key is ("fnkey" or "winkey" or "touchpad"
+                or "usb" or "acrecovery" or "fanboost" or "copilot" or "cpuadvperf"))
+                return _hw.SupportsEmdoorQuickSwitch(key);
             if (IsIp3Mold)
             {
                 return SupportsIp3Quick(key.ToLowerInvariant());
             }
 
-            // 纯本机通道的开关：不依赖后端是否就绪（后端句柄还没建好时也要保留入口）。
+            // 纯当前设备通道的开关：不依赖后端是否就绪（后端句柄还没建好时也要保留入口）。
             switch (key)
             {
                 case "apuboost":
@@ -259,6 +263,9 @@ internal sealed class BackendProbe : IDisposable
                     // Win 键锁在这支模具上写不进也读不出 ⇒ 声明 none 时不出入口。
                     if (MROToolkit.Hardware.DeclarationRuntime.FeatureBlocked("winkey", "ec", "wmi-mailbox")) return false;
                     break;
+                case "copilot":
+                    if (MROToolkit.Hardware.DeclarationRuntime.FeatureBlocked("quickSwitch", "ec", "gcu", "wmi-mailbox")) return false;
+                    break;
             }
             if (_hw.SupportsQuickSwitch(key))
             {
@@ -267,20 +274,22 @@ internal sealed class BackendProbe : IDisposable
             switch (key)
             {
                 case "acrecovery":
-                    return _hw.Capabilities.AcRecovery || GcuEcExperimental.LocalQuickSwitch;
-                case "usb":
+                    return _hw.Capabilities.AcRecovery || TongfangEcControl.LocalQuickSwitch;
                 case "copilot":
-                    return GcuEcExperimental.LocalQuickSwitch || _hw.SupportsQuickSwitch(key);
+                    return MROToolkit.Hardware.TongfangCopilotKey.IsSupported()
+                        && (TongfangEcControl.LocalQuickSwitch || _hw.IsGcuConnected);
+                case "usb":
+                    return TongfangEcControl.LocalQuickSwitch || _hw.SupportsQuickSwitch(key);
                 case "fanboost":
                     bool legacyFanBoost = _hw.Capabilities.FanBoost || _hw.UsesBaolongda
                         || _hw.IsNucUmiFamily
-                        || GcuEcExperimental.LocalQuickSwitch;
+                        || TongfangEcControl.LocalQuickSwitch;
                     return MROToolkit.Hardware.Architecture.FeatureGate.ResolveSupportOrLegacy(
                         MROToolkit.Hardware.Architecture.FeatureId.FanBoost, _hw, legacyFanBoost);
                 case "winkey":
                 case "fnkey":
                 case "touchpad":
-                    return GcuEcExperimental.LocalQuickSwitch || _hw.Capabilities.Keyboard || _hw.SupportsQuickSwitch(key);
+                    return TongfangEcControl.LocalQuickSwitch || _hw.Capabilities.Keyboard || _hw.SupportsQuickSwitch(key);
                 default:
                     return false;
             }
@@ -295,13 +304,17 @@ internal sealed class BackendProbe : IDisposable
     {
         get
         {
+            if (_hw?.IsNucUmiFamily == true)
+            {
+                return MROToolkit.Hardware.NucPerformanceMode.TryReadVisualMode(out int nucMode) ? nucMode : -1;
+            }
             int mode = _service?.CurrentMode ?? -1;
             if (IsIp3Mold) return mode;
             if (mode >= 0)
             {
                 return mode;
             }
-            if (GcuEcExperimental.TryReadVisualMode(out int ecMode))
+            if (TongfangEcControl.TryReadVisualMode(out int ecMode))
             {
                 return ecMode;
             }
@@ -537,7 +550,7 @@ internal sealed class BackendProbe : IDisposable
         }
     }
 
-    private static readonly string[] QuickMirrorKeys = { "fnkey", "webcam", "winkey", "touchpad", "acrecovery", "fanboost", "usb" };
+    private static readonly string[] QuickMirrorKeys = { "fnkey", "webcam", "winkey", "touchpad", "acrecovery", "fanboost", "usb", "copilot" };
 
     private void SyncQuickMirrors(MechrevoHw hw, Action read)
     {
@@ -558,7 +571,8 @@ internal sealed class BackendProbe : IDisposable
     {
         detail = "";
         MechrevoHw? hw = _hw;
-        if (hw == null || MROToolkit.Desktop.Services.WpfBackend.MachineIsBaolongda || MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily)
+        if (hw == null || MROToolkit.Desktop.Services.WpfBackend.MachineIsBaolongda
+            || MROToolkit.Desktop.Services.WpfBackend.MachineIsNucUmiFamily)
         {
             return false;
         }
@@ -598,6 +612,8 @@ internal sealed class BackendProbe : IDisposable
                     ok = TongfangEcQuickSwitches.TrySetAcRecovery(on, out confirmed);
                     break;
                 case "copilot":
+                    if (hw.IsGcuConnected || !MROToolkit.Hardware.TongfangCopilotKey.IsSupported())
+                        return false;
                     ok = TongfangEcQuickSwitches.TrySetCopilot(on, out confirmed);
                     break;
                 default:
@@ -799,7 +815,9 @@ internal sealed class BackendProbe : IDisposable
     {
         try
         {
-            // ⭐ task-24：息屏（monitoroff）由 Core VirtualDisplayBlank 接管（等价旧 SettingsForm.ApplyQuickMonitorOffAsync）。
+            if (_hw?.IsEmdoorEwmiMachine == true && key is ("fnkey" or "winkey" or "touchpad"))
+                return _service != null && await _service.SwitchQuick(key, on).ConfigureAwait(false);
+            // 息屏（monitoroff）由 Core VirtualDisplayBlank 接管（等价旧 SettingsForm.ApplyQuickMonitorOffAsync）。
             //   放在 _service 判空之前：息屏是纯显示层动作，不需要 GCU/MQTT 服务连接；
             //   原 taskbarautohide/transparency/darktheme/sleep* 分支保持不动。
             //   一次性语义：on=true 启动息屏（失败返回 false 供 UI 回弹并已记日志），on=false 无动作返回 false。
@@ -834,6 +852,11 @@ internal sealed class BackendProbe : IDisposable
                 Logger.WriteError("[osd] 本地 OSD 开关=" + on);
                 return true;
             }
+            if (_hw?.IsEmdoorEwmiMachine == true)
+            {
+                // 其余厂商开关不回落同方 EC / GCU；纯系统项已在上面处理。
+                return false;
+            }
             if (IsIp3Mold)
             {
                 switch (key)
@@ -858,11 +881,12 @@ internal sealed class BackendProbe : IDisposable
 
             // 星耀 WMAA 快捷开关不依赖 GCU service。
             if (MROToolkit.Hardware.XingyaoQuickSwitch.IsApplicable(_hw)
-                && (key is "winkey" or "fnkey" or "copilot" or "touchpad")
-                && MROToolkit.Hardware.XingyaoQuickSwitch.TrySet(key, on, out string xingyaoDetail))
+                && MROToolkit.Hardware.XingyaoQuickSwitch.SupportsKey(key))
             {
+                bool applied = MROToolkit.Hardware.XingyaoQuickSwitch.TrySet(key, on, out string xingyaoDetail);
                 Logger.WriteLine("[xingyao-quick] " + xingyaoDetail);
-                return true;
+                if (applied) _hw!.QuickSwitches[key] = on;
+                return applied;
             }
             // 关机 USB 供电：GCU 在线时走绝对 ON/OFF 命令，拿得到设备状态；
             // 没有 GCU 时走 同方 EC 电平写并回读确认，开关状态以软件记忆（usb_charge）为准。
@@ -936,7 +960,7 @@ internal sealed class BackendProbe : IDisposable
                 }
                 return false;
             }
-            if (MROToolkit.Hardware.GcuEcMode.IsEcMode
+            if (MROToolkit.Hardware.TongfangControlModeService.IsEcMode
                 || _service == null
                 || _hw?.IsGcuConnected != true)
             {
@@ -1005,7 +1029,12 @@ internal sealed class BackendProbe : IDisposable
         {
             if (_service != null)
             {
-                return await _service.ApplyGpuOverclock(on, rememberIntent).ConfigureAwait(false);
+                bool applied = await _service.ApplyGpuOverclock(on, rememberIntent).ConfigureAwait(false);
+                if (applied)
+                {
+                    MechrevoService.GpuOverclockEnabled = on;
+                }
+                return applied;
             }
             MechrevoHw? hw = _hw;
             if (hw == null)
@@ -1048,6 +1077,10 @@ internal sealed class BackendProbe : IDisposable
             if (direct && rememberIntent)
             {
                 MechrevoService.SaveGpuOcIntent(on);
+            }
+            if (direct)
+            {
+                MechrevoService.GpuOverclockEnabled = on;
             }
             return direct;
         }
@@ -1320,10 +1353,10 @@ internal sealed class BackendProbe : IDisposable
             {
                 return await _service.SetKeyboardPower(on).ConfigureAwait(false);
             }
-            if (GcuEcKeyboard.Active)
+            if (TongfangEcKeyboard.Active)
             {
                 // EC 模式：按探测到的键盘类型分流；HID 由 KeyboardRgb 路径处理，这里不碰 EC。
-                return GcuEcKeyboard.ApplyFromSettings(null, on);
+                return TongfangEcKeyboard.ApplyFromSettings(null, on);
             }
             if (_hw?.IsUmiMachine != true && NucKeyboardLighting.IsSingleZone())
             {
@@ -1366,11 +1399,11 @@ internal sealed class BackendProbe : IDisposable
             {
                 return await SetKeyboardPowerAsync(on).ConfigureAwait(false);
             }
-            if (_hw?.IsNucUmiFamily == true && string.Equals(topic, "HidLightbar/Ctrl", StringComparison.Ordinal))
+            if (_hw?.UsesUmiLightbar == true && string.Equals(topic, "HidLightbar/Ctrl", StringComparison.Ordinal))
             {
                 return UmiLightbar.SetPower(on);
             }
-            if (MROToolkit.Hardware.GcuEcExperimental.LocalFanCurve)
+            if (MROToolkit.Hardware.TongfangEcControl.LocalFanCurve)
             {
                 string localDetail;
                 bool localOk = topic switch
@@ -1403,9 +1436,9 @@ internal sealed class BackendProbe : IDisposable
             {
                 return await _service.SetKeyboardEffect(effect, light, speed, "None", color, true).ConfigureAwait(false);
             }
-            if (GcuEcKeyboard.Active)
+            if (TongfangEcKeyboard.Active)
             {
-                return GcuEcKeyboard.ApplyFromSettings(effect, true, light);
+                return TongfangEcKeyboard.ApplyFromSettings(effect, true, light);
             }
             if (_hw?.IsUmiMachine != true && NucKeyboardLighting.IsSingleZone())
             {
@@ -1434,7 +1467,7 @@ internal sealed class BackendProbe : IDisposable
         {
             try
             {
-                if (MROToolkit.Hardware.GcuEcExperimental.LocalLightbar)
+                if (MROToolkit.Hardware.TongfangEcControl.LocalLightbar)
                 {
                     return true;
                 }
@@ -1448,7 +1481,7 @@ internal sealed class BackendProbe : IDisposable
     }
 
     internal bool SupportsHingeLight => (_hw?.SupportsHingeLight == true)
-        || (MROToolkit.Hardware.GcuEcExperimental.LocalHingeLight);
+        || (MROToolkit.Hardware.TongfangEcControl.LocalHingeLight);
 
     internal bool SupportsSyncLight => _hw?.SupportsSyncLight == true;
 
@@ -1492,7 +1525,7 @@ internal sealed class BackendProbe : IDisposable
         try
         {
             (int light, int speed, Color? color) = ReadLightArgs("HidLightbar_Hinge/Ctrl", effect, keyboard: false);
-            if (MROToolkit.Hardware.GcuEcExperimental.LocalHingeLight)
+            if (MROToolkit.Hardware.TongfangEcControl.LocalHingeLight)
             {
                 return IteLightingLocal.TryApplyHinge(effect, true, light, speed,
                     color?.ToArgb() ?? unchecked((int)0xFFFFFFFF), out _);
@@ -1531,7 +1564,7 @@ internal sealed class BackendProbe : IDisposable
         try
         {
             (int light, int speed, Color? color) = ReadLightArgs("HidLightbar/Ctrl", effect, keyboard: false);
-            if (_hw?.IsNucUmiFamily == true)
+            if (_hw?.UsesUmiLightbar == true)
             {
                 // 灯带 Monocolor / Rainbow 都会写 RGB；不是单色效果也要带颜色，
                 // 否则彩虹模式的亮度和混色不会变。
@@ -1548,7 +1581,7 @@ internal sealed class BackendProbe : IDisposable
                 }
                 return UmiLightbar.SetEffect(effect, color, light);
             }
-            if (MROToolkit.Hardware.GcuEcExperimental.LocalLightbar)
+            if (MROToolkit.Hardware.TongfangEcControl.LocalLightbar)
             {
                 return IteLightingLocal.TryApplyLightbar(effect, true, light, speed,
                     color?.ToArgb() ?? unchecked((int)0xFFFFFFFF), out _);
@@ -1570,7 +1603,7 @@ internal sealed class BackendProbe : IDisposable
         try
         {
             (int light, int speed, Color? color) = ReadLightArgs("HidLightbar_Logo/Ctrl", effect, keyboard: false);
-            if (MROToolkit.Hardware.GcuEcExperimental.LocalLogoLight)
+            if (MROToolkit.Hardware.TongfangEcControl.LocalLogoLight)
             {
                 return IteLightingLocal.TryApplyLogo(effect, true, light, speed,
                     color?.ToArgb() ?? unchecked((int)0xFFFFFFFF), out _);
@@ -1583,11 +1616,11 @@ internal sealed class BackendProbe : IDisposable
         }
     }
 
-    internal bool HasPendingGpuRestart => GcuEcExperimental.Enabled
+    internal bool HasPendingGpuRestart => TongfangEcControl.Enabled
         ? MROToolkit.Gpu.GpuRestartVerifier.HasPendingSinceMark()
         : MROToolkit.Gpu.GpuRestartVerifier.HasPendingThisBoot();
 
-    internal int PendingGpuTarget => GcuEcExperimental.Enabled
+    internal int PendingGpuTarget => TongfangEcControl.Enabled
         ? MROToolkit.Gpu.GpuRestartVerifier.PendingTargetSinceMark
         : MROToolkit.Gpu.GpuRestartVerifier.PendingTarget;
 
@@ -1808,6 +1841,8 @@ internal sealed class BackendProbe : IDisposable
 
     internal bool QuickState(string key)
     {
+        if (_hw?.IsEmdoorEwmiMachine == true && key is ("fnkey" or "winkey" or "touchpad"))
+            return _hw.QuickSwitches.TryGetValue(key, out bool emdoorState) && emdoorState;
         if (IsIp3Mold)
         {
             string ip3Key = key.ToLowerInvariant();
@@ -1915,6 +1950,15 @@ internal sealed class BackendProbe : IDisposable
         {
             return false;
         }
+        if (XingyaoQuickSwitch.IsApplicable(_hw) && XingyaoQuickSwitch.SupportsKey(key))
+        {
+            if (XingyaoQuickSwitch.TryGet(key, out bool state, out _))
+            {
+                _hw.QuickSwitches[key] = state;
+                return state;
+            }
+            return _hw.QuickSwitches.TryGetValue(key, out bool previous) && previous;
+        }
         if (string.Equals(key, "touchpad", StringComparison.OrdinalIgnoreCase))
         {
             // 宝龙达：状态以硬件功能号 12 回读为准（Windows 的 PTP 状态不随厂商通道变化）。
@@ -1961,11 +2005,6 @@ internal sealed class BackendProbe : IDisposable
         {
             return system.Value;
         }
-        if (MROToolkit.Hardware.XingyaoQuickSwitch.IsApplicable(_hw)
-            && MROToolkit.Hardware.XingyaoQuickSwitch.TryGet(key, out bool xingyaoQuick, out _))
-        {
-            return xingyaoQuick;
-        }
         if (string.Equals(key, "logolight", StringComparison.OrdinalIgnoreCase)
             && _hw.UsesBaolongda && _hw.TryReadLogoLightViaBackend(out bool logoOn))
         {
@@ -1993,6 +2032,15 @@ internal sealed class BackendProbe : IDisposable
         }
         if (string.Equals(key, "copilot", StringComparison.OrdinalIgnoreCase))
         {
+            if (!MROToolkit.Hardware.TongfangCopilotKey.IsSupported())
+            {
+                return false;
+            }
+            if (_hw.IsGcuConnected && _hw.CopilotSeen
+                && _hw.QuickSwitches.TryGetValue("copilot", out bool gcuCopilot))
+            {
+                return gcuCopilot;
+            }
             return TongfangEcQuickSwitches.TryReadCopilotFromDriver(out bool copilotOn) && copilotOn;
         }
         if (string.Equals(key, "usb", StringComparison.OrdinalIgnoreCase))

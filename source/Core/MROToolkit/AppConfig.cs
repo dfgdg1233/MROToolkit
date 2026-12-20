@@ -80,6 +80,7 @@ public static class AppConfig
 			Init();
 		}
 		MigrateLogLevelDefault();
+		MigrateTongfangControlMode();
 		timer.Elapsed += Timer_Elapsed;
 	}
 
@@ -381,7 +382,7 @@ public static class AppConfig
 	{
 		config = new Dictionary<string, object>();
 		config["performance_mode"] = 0;
-		// 2026-10-13 logdefault-error：出厂默认日志级别 = 仅错误（"error"）。诊断包是**事后**导出的，
+		//  logdefault-error：出厂默认日志级别 = 仅错误（"error"）。诊断包是事后导出的，
 		// off 时包里只剩内存环形缓冲那几十行；all 又太吵。仅错误兼顾「有历史可查」与「不刷屏」。
 		config["log_level"] = "error";
 		string contents = JsonSerializer.Serialize(config);
@@ -389,14 +390,14 @@ public static class AppConfig
 	}
 
 	/// <summary>
-	/// 2026-10-12 logfix2（实测现象「改log」）：把**已有安装**的默认日志级别从 off 提到 all（见 <see cref="Init" />）。
-	/// 只改 Init() 救不了老用户 —— 他们的 config.json 里早就写着 "off"，那是历史默认值、不是本机的选择。
-	/// 一次性迁移：没有迁移标记、且当前值仍是 off/缺失时才改成 all 并**立刻落盘**；
-	/// 本机之后在「设置 → 日志级别」手动选回「关闭」不会被再覆盖（标记已持久化）。
+	///  把已有安装的默认日志级别从 off 提到 all（见 <see cref="Init" />）。
+	/// 只改 Init 救不了老用户 —— 他们的 config.json 里早就写着 "off"，那是历史默认值、不是当前设备的选择。
+	/// 一次性迁移：没有迁移标记、且当前值仍是 off/缺失时才改成 all 并立刻落盘；
+	/// 当前设备之后在「设置 → 日志级别」手动选回「关闭」不会被再覆盖（标记已持久化）。
 	/// 任何失败只记 log.txt，绝不抛 —— 配置这边出问题也不能挡住启动。
-	/// 2026-10-13 logdefault-error：出厂默认改成「仅错误」后，**本条迁移特意保持原样**（不做 v2 回滚）：
-	/// 配置里无法区分「被 v1 迁到 all」与「本机自己选了 all」—— 两者都是 log_level=all + 标记已存在，
-	/// 强行回退会覆盖本机的真实选择，所以已迁到 all 的安装保持 all。
+	///  logdefault-error：出厂默认改成「仅错误」后，本条迁移特意保持原样（不做 v2 回滚）：
+	/// 配置里无法区分「被 v1 迁到 all」与「当前设备自己选了 all」—— 两者都是 log_level=all + 标记已存在，
+	/// 强行回退会覆盖当前设备的真实选择，所以已迁到 all 的安装保持 all。
 	/// </summary>
 	private static void MigrateLogLevelDefault()
 	{
@@ -420,6 +421,65 @@ public static class AppConfig
 		{
 			Logger.WriteLine("log_level default migration failed: " + ex.Message);
 		}
+	}
+
+	/// <summary>
+	/// 控制模式配置改名：旧键 <c>gcu_ec_direct</c>（0 / 非 0）→ 新键 <c>tongfang_control_mode</c>（"TongfangEC" / "TongfangGCU"）。
+	/// <para>新键已存在时以新键为准，只清理旧键；只在启动时迁移一次，旧键之后不再参与读取。</para>
+	/// </summary>
+	private static void MigrateTongfangControlMode()
+	{
+		const string key = "tongfang_control_mode";
+		const string legacy = "gcu_ec_direct";
+		try
+		{
+			if (!config.ContainsKey(legacy))
+			{
+				return;
+			}
+			string? currentNew = config.TryGetValue(key, out object existing) ? existing?.ToString() : null;
+			string? legacyValue = config[legacy]?.ToString();
+			string? migrated = ResolveControlModeMigration(currentNew, legacyValue);
+			if (migrated != null && !string.Equals(migrated, currentNew?.Trim(), StringComparison.Ordinal))
+			{
+				config[key] = migrated;
+				Logger.WriteLine("tongfang_control_mode migrated from gcu_ec_direct: " + migrated);
+			}
+			config.Remove(legacy);
+			Persist();
+		}
+		catch (Exception ex)
+		{
+			Logger.WriteLine("tongfang_control_mode migration failed: " + ex.Message);
+		}
+	}
+
+	/// <summary>
+	/// 纯函数：控制模式配置迁移（旧键 <c>gcu_ec_direct</c> → 新键 <c>tongfang_control_mode</c>，存模式名）。
+	/// <para>新键已是合法模式名 ⇒ 原样保留（新值优先）；否则由旧键换算（非 0 = TongfangEC，其余 TongfangGCU）。</para>
+	/// <para>两个键都没有可用值 ⇒ 返回 null（不写新键）。</para>
+	/// </summary>
+	internal static string? ResolveControlModeMigration(string? currentNewValue, string? legacyValue)
+	{
+		if (IsControlModeName(currentNewValue))
+		{
+			return string.Equals(currentNewValue!.Trim(), "TongfangEC", StringComparison.OrdinalIgnoreCase)
+				? "TongfangEC" : "TongfangGCU";
+		}
+		if (legacyValue == null)
+		{
+			return null;
+		}
+		bool ec = int.TryParse(legacyValue.Trim(), out int value) && value != 0;
+		return ec ? "TongfangEC" : "TongfangGCU";
+	}
+
+	/// <summary>是否为新键认可的模式名（TongfangEC / TongfangGCU）。</summary>
+	internal static bool IsControlModeName(string? text)
+	{
+		string value = (text ?? string.Empty).Trim();
+		return string.Equals(value, "TongfangEC", StringComparison.OrdinalIgnoreCase)
+			|| string.Equals(value, "TongfangGCU", StringComparison.OrdinalIgnoreCase);
 	}
 
 	public static bool Exists(string name)

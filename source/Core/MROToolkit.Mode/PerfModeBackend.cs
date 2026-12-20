@@ -14,10 +14,10 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 
 	private readonly MechrevoHw _hw;
 
-	// ⭐ 实验（GCU 负偏移）：上一次是否由 NVAPI 负偏移接管（切回时先写 0 清残留）✅
+	//  实验（GCU 负偏移）：上一次是否由 NVAPI 负偏移接管（切回时先写 0 清残留）
 	private bool _gcuNvapiNegativeActive;
 
-	// ⭐ 实验（GCU 字段负偏移）：上一次是否由 GCU 厂商字段接管（切回时 GCU/NVAPI 都写 0）
+	//  实验（GCU 字段负偏移）：上一次是否由 GCU 厂商字段接管（切回时 GCU/NVAPI 都写 0）
 	private bool _gcuNegativeFieldActive;
 
 	// 本进程是否已用 NVAPI P0 接管超出 GCU 字段范围的偏移；切回 GCU/关闭前必须先清 NVAPI。
@@ -32,7 +32,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 	// <para> 每次抑制落一行去重日志；宝龙达/GCU/同方（WujieSmuApu=false）不进入 </para>
 	private bool SuppressWujieModeSwitch(string source)
 	{
-		if (_hw == null || !_hw.SmuCustomApu)
+		if (_hw == null || _hw.UsesWujie16ProWmi || !_hw.SmuCustomApu)
 		{
 			return false;
 		}
@@ -60,7 +60,25 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 	public static PerfModeCapabilities CapabilitiesFrom(MechrevoHw hw)
 	{
 		ArgumentNullException.ThrowIfNull(hw, "hw");
-		// 这里改成 **只读缓存值** IsReadyCached（ 不触发探测）——
+		if (hw.IsEmdoorEwmiMachine || hw.UsesEmdoorEwmi)
+		{
+			// 无界 LNL 亿道 EWMI：只开放两档固件性能模式与纯 Windows 系统参数的软件自定义，
+			// 不生成任何 PL/TCC/GPU/风扇硬件步骤，也不触发 SMU 探测。
+			return PerfModeCapabilities.EmdoorEwmiOnly;
+		}
+		if (hw.UsesWujie16ProWmi || MROToolkit.Hardware.BackendRouter.CurrentIdentity.Wujie16ProFamily)
+		{
+			// 无界 16 Pro：三档 OEM WMI 性能模式；自定义档走本机 MSR PL1/PL2/温度墙。
+			// 温度墙需要 MSR 读取成功后才开放，避免 PawnIO 不可用时生成注定失败的步骤。
+			PerfModeCapabilities caps = PerfModeCapabilities.Wujie16ProOnly;
+			bool tccAvailable = caps.SupportsTcc && hw.TccAdjustable;
+			return caps with
+			{
+				SupportsTcc = tccAvailable,
+				SupportsTccSwitch = caps.SupportsTccSwitch && tccAvailable
+			};
+		}
+		// 这里改成 只读缓存值 IsReadyCached（ 不触发探测）——
 		bool wujieApu = hw.WujieSmuApu;
 		bool xingyaoApu = hw.XingyaoAmdSmuApu;
 		// 启动早期能力位可能还没就绪（wujieApu 暂为 false）：按机型身份兜一层，
@@ -68,28 +86,31 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 		bool smuCustomApu = hw.IsIp3Mold
 			? hw.Ip3AmdSmuApu
 			: wujieApu || xingyaoApu || NoFirmwareCustomSlotIdentity();
-		// 星耀 Intel PTL：没有 GCU 固件槽，自定义 PL1/PL2 走本机 MSR。
+		// 星耀 Intel PTL：没有 GCU 固件槽，自定义 PL1/PL2 走当前设备 MSR。
 		bool intelXingyaoMsr = MROToolkit.Hardware.CpuVendor.IsIntel
 			&& MROToolkit.Hardware.XingyaoPmc2.IsXingyaoPlatform()
 			&& !hw.IsNucUmiFamily;
 		bool tongfang1020EcLocal = hw.IsTongfang1020EcLocal;
 		// 宝龙达 30 系保持原「只读缓存」判据（行为逐位不变）
 		bool smuReady = ((hw.IsBaolongda30Series || MROToolkit.Hardware.CustomModeRoute.DeclaredSmu) && SmuAvailability.IsReadyCached) || (smuCustomApu && SmuAvailability.IsReady);
-		// 风扇曲线入口：GCU 回传过风扇表、无界 SMU、五点表、或同方 EC 直连（曲线走本机风扇表，不需要 GCU 在线）。
+		// 风扇曲线入口：GCU 回传过风扇表、无界 SMU、五点表、或同方 EC 直连（曲线走当前设备风扇表，不需要 GCU 在线）。
 		// 原来只判前三条 ⇒ EC 直连机器在 GCU 不可用后入口直接消失（曲线其实写得进去）。
-		// ⚠️ 不能用 hw.IsConnected：它判的是 GCU/MQTT 连着，EC 直控机器恰好是 false。
-		bool fanCurveEcLocal = !hw.UsesBaolongda && MROToolkit.Hardware.GcuEcMode.IsEcMode
+		//  不能用 hw.IsConnected：它判的是 GCU/MQTT 连着，EC 直控机器恰好是 false。
+		bool fanCurveEcLocal = !hw.UsesBaolongda && MROToolkit.Hardware.TongfangControlModeService.IsEcMode
 			&& MROToolkit.Hardware.AcpiDriverEc.IsAvailable();
 		bool fanCurveDeclared = !MROToolkit.Hardware.DeclarationRuntime.Flag("fanCurve", "disabled");
 		bool fanCurveGcu = hw.IsTongfangFamily && hw.IsGcuConnected
 			&& FeatureGate.ResolveSupportOrLegacy(FeatureId.FanCurve, hw, hw.FanCurveSeen);
 		bool fanCurveSupported = fanCurveDeclared
-			&& (hw.IsTongfangFamily && hw.IsGcuConnected
+			&& (hw.IsNucUmiFamily
+				? FeatureGate.ResolveSupportOrLegacy(FeatureId.FanCurve, hw, legacySupport: true)
+				: hw.IsTongfangFamily && hw.IsGcuConnected
 				? fanCurveGcu
 				: hw.FanCurveSeen || hw.WujieSmuApu || MROToolkit.Hardware.EcFanFivePoint.InUse || fanCurveEcLocal);
 		string fanGateText = "[fan] 曲线入口判定：声明未禁用=" + fanCurveDeclared + " · GCU 风扇表=" + hw.FanCurveSeen
 			+ " · GCU 曲线能力=" + fanCurveGcu + " · 无界SMU=" + hw.WujieSmuApu + " · 五点表=" + MROToolkit.Hardware.EcFanFivePoint.InUse
-			+ " · EC模式=" + MROToolkit.Hardware.GcuEcMode.IsEcMode
+			+ " · NUC/UMI=" + hw.IsNucUmiFamily
+			+ " · EC模式=" + MROToolkit.Hardware.TongfangControlModeService.IsEcMode
 			+ " · EC可访问=" + MROToolkit.Hardware.AcpiDriverEc.IsAvailable()
 			+ " · 非宝龙达=" + !hw.UsesBaolongda
 			+ " ⇒ 显示入口=" + fanCurveSupported;
@@ -100,7 +121,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 		return new PerfModeCapabilities
 		{
 			UsesAmdPowerFields = hw.UsesAmdPowerFields,
-			// SMU 机型（无界/星耀 APU）的 PL1/PL2/温度墙走本机 SMU，不依赖 GCU 能力位；
+			// SMU 机型（无界/星耀 APU）的 PL1/PL2/温度墙走当前设备 SMU，不依赖 GCU 能力位；
 			// 否则这里全判 false ⇒ 规划器一条功耗步骤都不生成 ⇒ 点应用等于什么都没下发。
 			SupportsPl1 = intelXingyaoMsr || smuCustomApu || hw.Pl1Adjustable || tongfang1020EcLocal,
 			SupportsPl2 = intelXingyaoMsr || smuCustomApu || hw.Pl2Adjustable || tongfang1020EcLocal,
@@ -115,28 +136,28 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			// 声明里 disabled=1 的机型不提供风扇曲线入口（没有可写曲线表时界面不该露出按钮）。
 			SupportsFanCurve = fanCurveSupported,
 			// 强冷是否支持由后端声明决定；具体走哪一路由 SwitchFanBoost 按后端分派。
-			// ⚠️ 必须与界面可见性同一判据：入口露出来（含 EC 直连强冷位）就必须能下发，
+			//  必须与界面可见性同一判据：入口露出来（含 EC 直连强冷位）就必须能下发，
 			//    否则表现为「打开没反应」——档位里存了强冷，应用时这一步被整条跳过。
 			SupportsFanBoost = FeatureGate.ResolveSupportOrLegacy(FeatureId.FanBoost, hw, hw.SupportsFanBoost)
 				|| hw.SupportsFanBoostQuickSwitch,
 			SupportsFanSwitchSpeed = !tongfang1020EcLocal && hw.SupportsFanSwitchSpeed,
 			SupportsTurboSubMode = MechrevoService.CanSwitchTurboSubMode(hw),
-			// ⭐⭐ 2026-10-16（宝龙达 · 自定义档诚实性）：⭐ 固件自定义档【只有 GCU 后端能写】✅。
-			//   ⭐ 依据：⭐ 档位步 `SwitchFirmwareSlot` ⇒ `MechrevoService.SwitchCustomProfileWithResend`（⭐ `:768`/`:801`
-			//     两道 `!IsGcuConnected` 闸 ❌）· ⭐ 字段步 `WriteFirmwareField` ⇒ `SetCustomDetail`（⭐ 同样是 MQTT ❌）
-			//   ⭐ 真机日志（⭐ 宝龙达 `MRID6-23` ✅）：⭐ `SwitchCustomProfile: GCU 未连接` ＋ `SwitchFirmwareSlot:0 -> Failed` ⚠️
-			//   ⇒ ⭐ 所以按后端【如实申报】：⭐ 宝龙达 ⇒ false ⇒ ⭐ 规划器不生成那两步 ✅
-			//      ⇒ ⭐ 不再出现"注定失败"的档位步（⭐ 它会让 Runner 提前 break、把后面所有步骤一起废掉 ❌）✅
-			//   ⚠️ 非宝龙达 ⇒ `UsesBaolongda == false` ⇒ true ⇒ ⭐ 步骤列表【一个字节都不变】✅
+			//  （宝龙达 · 自定义档诚实性）：固件自定义档【只有 GCU 后端能写】。
+			//    依据：档位步 `SwitchFirmwareSlot` ⇒ `MechrevoService.SwitchCustomProfileWithResend`（ `:768`/`:801`
+			//     两道 `!IsGcuConnected` 闸 ）· 字段步 `WriteFirmwareField` ⇒ `SetCustomDetail`（ 同样是 MQTT ）
+			//    真机日志（ 宝龙达 `MRID6-23` ）：`SwitchCustomProfile: GCU 未连接` ＋ `SwitchFirmwareSlot:0 -> Failed`
+			//   ⇒ 所以按后端【如实申报】：宝龙达 ⇒ false ⇒ 规划器不生成那两步
+			//      ⇒ 不再出现"注定失败"的档位步（ 它会让 Runner 提前 break、把后面所有步骤一起废掉 ）
+			//    非宝龙达 ⇒ `UsesBaolongda == false` ⇒ true ⇒ 步骤列表【一个字节都不变】
 			SupportsFirmwareSlot = !hw.IsIp3Mold && !hw.UsesBaolongda && !smuCustomApu && !intelXingyaoMsr
 				&& !tongfang1020EcLocal,
-			// 2026-10-16（宝龙达 · 自定义档 · 功耗墙真下发）： 功耗墙三项（PL1 / PL2 / 温度墙）
+			// （宝龙达 · 自定义档 · 功耗墙真下发）：功耗墙三项（PL1 / PL2 / 温度墙）
 			SupportsWmiPowerFields = hw.UsesBaolongda || smuCustomApu || intelXingyaoMsr || tongfang1020EcLocal,
 			SupportsLocalEcPowerLimits = tongfang1020EcLocal,
 			SupportsFivePointFanCurve = MROToolkit.Hardware.EcFanFivePoint.InUse,
-			// 本后端自定义档的功耗**到底走不走 SMU** —— 唯一判据 PerfModeCapabilities.UsesSmuForCustomPower
+			// 本后端自定义档的功耗到底走不走 SMU —— 唯一判据 PerfModeCapabilities.UsesSmuForCustomPower
 			SupportsSmuPowerControls = PerfModeCapabilities.UsesSmuForCustomPower(hw.UsesBaolongda, hw.IsBaolongda30Series, smuReady, smuCustomApu),
-			// 非宝龙达 ⇒ false ⇒ 规划器行为**逐位不变** （GCU 机型那条 WriteFirmwareField 路径照旧）。
+			// 非宝龙达 ⇒ false ⇒ 规划器行为逐位不变 （GCU 机型那条 WriteFirmwareField 路径照旧）。
 			WujieSmuLocalOnly = smuCustomApu,
 			KeepBuiltInModeSwitch = hw.IsIp3Mold || UsesGcuBuiltInModes(hw),
 			SupportsDirectGpuOverclock = hw.UsesBaolongda
@@ -145,7 +166,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 
 	private static long _wujieTurboSentAt;
 
-	/// <summary>2026-10-21（本机）：无界目标功耗 &gt; 60W 时，先切狂暴模式再下发 SMU；已在狂暴/刚切过则不重复发。</summary>
+	/// <summary>（当前设备）：无界目标功耗 &gt; 60W 时，先切狂暴模式再下发 SMU；已在狂暴/刚切过则不重复发。</summary>
 	public async Task<bool> EnsureWujieHighPowerModeAsync(CancellationToken ct)
 	{
 		if (_hw == null || (!_hw.WujieSmuApu && !_hw.XingyaoAmdSmuApu))
@@ -178,7 +199,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 		return true;
 	}
 
-	private static bool UsesGcuBuiltInModes(MechrevoHw hw) => hw.WujieSmuApu && !GcuEcMode.IsEcMode;
+	private static bool UsesGcuBuiltInModes(MechrevoHw hw) => hw.WujieSmuApu && !TongfangControlModeService.IsEcMode;
 
 	public async Task<bool> SwitchBuiltInAsync(PerfModeKind kind, CancellationToken ct)
 	{
@@ -213,12 +234,12 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 		{
 			return Task.FromResult(ApplyTongfang1020PowerLimit(wireKey, value));
 		}
-		// ⭐ Wujie 自定义档：PL/温度墙/STAPM 走本机 SMU（由 SetCustomDetail 内部分派），其余固件字段一律不发 ✅
+		//  Wujie 自定义档：PL/温度墙/STAPM 走当前设备 SMU（由 SetCustomDetail 内部分派），其余固件字段一律不发
 		if (SuppressWujieModeSwitch("应用/固件字段") && wireKey != "PL1" && wireKey != "PL2" && wireKey != "CpuTccOffset" && wireKey != "SmuStapmTimeSeconds" && wireKey != "SmuSlowLimit" && wireKey != "SmuSlowTimeSeconds" && wireKey != "SmuFastTimeSeconds")
 		{
 			return Task.FromResult(result: true);
 		}
-		// 2026-10-21：温度墙越界值夹回当前范围（旧存档/换 CPU 后），避免 reconcile 被 capability 拒绝
+		// 温度墙越界值夹回当前范围（旧存档/换 CPU 后），避免 reconcile 被 capability 拒绝
 		if (wireKey == "CpuTccOffset" && int.TryParse(value, out int tccWall)
 			&& _hw.IsGcuConnected && !_hw.UsesAmdPowerFields
 			&& _hw.TccMaximum > _hw.TccMinimum)
@@ -231,7 +252,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			}
 		}
 		// EC 直连：显卡功耗/动态加速走本地 EC 通道（GCU 不在时 SetCustomDetail 必然失败）。
-		if (MROToolkit.Hardware.GcuEcMode.IsEcMode && !_hw.IsGcuConnected
+		if (MROToolkit.Hardware.TongfangControlModeService.IsEcMode && !_hw.IsGcuConnected
 			&& (wireKey == "GpuDynamicBoost" || wireKey == "GpuConfigurableTGPTarget" || wireKey == "GpuDynamicBoostSwitch"))
 		{
 			return Task.FromResult(ApplyEcGpuPower(wireKey, value));
@@ -306,9 +327,9 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			{
 				return ApplyTongfang1020FivePoint(cpu, duty);
 			}
-			// ⭐⭐ 2026-10-17（宝龙达 · 自定义档风扇曲线）：⭐ 没有 GCU ⇒ 不写固件表，
-			//   改成"占空比 % → RPM → 存进 BaolongdaFanCurveStore 并启用"（本机 3 s 软件闭环下发 20/21）✅
-			//   ⚠️ 非宝龙达仍走原来的 `SetFanCurve`（GCU）⇒ 逐位不变 ✅
+			//  （宝龙达 · 自定义档风扇曲线）：没有 GCU ⇒ 不写固件表，
+			//   改成"占空比 % → RPM → 存进 BaolongdaFanCurveStore 并启用"（当前设备 3 s 软件闭环下发 20/21）
+			//    非宝龙达仍走原来的 `SetFanCurve`（GCU）⇒ 逐位不变
 			if (_hw.UsesBaolongda)
 			{
 				return ApplyBaolongdaFanCurve(cpu, duty);
@@ -364,12 +385,12 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 	}
 
 	/// <summary>
-	/// ⭐⭐ 2026-10-17（宝龙达 · 自定义档风扇曲线）：⭐ 把"16 点占空比 %"换成 RPM 存进
-	/// <see cref="BaolongdaFanCurveSettings" /> 并**启用**（3 s 定时器按它下发功能号 20/21）✅
-	/// <para>⚠️ 通道映射（owner 已确认）：<c>ch0 = FanType 0 = GPU</c> · <c>ch1 = FanType 1 = CPU</c>
-	/// ⇒ `cpu=true` 写 ch1、`cpu=false` 写 ch0 ✅</para>
-	/// <para>⚠️ 换算分母用**存档里的** <c>MinRpm/MaxRpm</c>（与曲线窗口同一判据），⛔ 不另编一个分母 ✅</para>
-	/// <para>⚠️ 存档读不懂（旧格式）⇒ 返回 false，⛔ 不拿默认值顶替 ✅</para>
+	///  （宝龙达 · 自定义档风扇曲线）：把"16 点占空比 %"换成 RPM 存进
+	/// <see cref="BaolongdaFanCurveSettings" /> 并启用（3 s 定时器按它下发功能号 20/21）
+	/// <para> 通道映射（owner 已确认）：<c>ch0 = FanType 0 = GPU</c> · <c>ch1 = FanType 1 = CPU</c>
+	/// ⇒ `cpu=true` 写 ch1、`cpu=false` 写 ch0 </para>
+	/// <para> 换算分母用存档里的 <c>MinRpm/MaxRpm</c>（与曲线窗口同一判据），不另编一个分母 </para>
+	/// <para> 存档读不懂（旧格式）⇒ 返回 false，不拿默认值顶替 </para>
 	/// </summary>
 	// 本次下发所属的档位；风扇曲线必须写到这个档，不能拿当前活动档顶替。
 	internal string? FanCurveTargetModeId { get; set; }
@@ -413,7 +434,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			Channel1Temperatures = current.Channel1Temperatures,
 			Channel1Rpms = cpu ? rpms : current.Channel1Rpms
 		};
-		// ⭐⭐ 2026-10-18（多自定义档各自曲线）：⭐ 写回**本次下发目标档**对应存档（旧全局作为兜底）✅
+		//  （多自定义档各自曲线）：写回本次下发目标档对应存档（旧全局作为兜底）
 		string modeId = !string.IsNullOrWhiteSpace(FanCurveTargetModeId)
 			? FanCurveTargetModeId
 			: (PerfModeService.Instance?.ActiveModeId ?? "default");
@@ -440,7 +461,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			+ $" · {(cpu ? "CPU/ch1" : "GPU/ch0")} · {min}~{max} RPM · enabled=true ⇒ ok={ok}");
 		return ok;
 	}
-	// （显卡功耗上限）： 走本机 **NVML**（nvmlDeviceSetPowerManagementLimit）
+	// （显卡功耗上限）：走当前设备 NVML（nvmlDeviceSetPowerManagementLimit）
 	public Task<bool> ApplyLinkedGpuPowerAsync(int? gpuWatts, int? dbWatts, bool dbOn, CancellationToken ct)
 	{
 		ct.ThrowIfCancellationRequested();
@@ -460,30 +481,30 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 
 	public async Task<bool> ApplyGpuOverclockAsync(bool on, int core, int memory, CancellationToken ct)
 	{
-		// 走的是厂商 MQTT LCHWOC 字段，必然失败（本机实测：核心滑块值恒 0）。
-		if (_hw.UsesBaolongda || (MROToolkit.Hardware.GcuEcMode.IsEcMode && !_hw.IsGcuConnected))
+		// 走的是厂商 MQTT LCHWOC 字段，必然失败（当前设备实测：核心滑块值恒 0）。
+		if (_hw.UsesBaolongda || (MROToolkit.Hardware.TongfangControlModeService.IsEcMode && !_hw.IsGcuConnected))
 		{
 			int targetCore = (on ? core : 0);
 			int targetMemory = (on ? memory : 0);
-			// （本机：「显卡超频设置了但频率没变化」· 可观测性②）
+			// （当前设备：「显卡超频设置了但频率没变化」· 可观测性②）
 			Logger.WriteError("[gpu-oc] 应用入口（宝龙达 ⇒ NVAPI P0）：on=" + on + " · 请求 core=" + core + " mem=" + memory + "MHz"
 				+ " ⇒ 目标 core=" + targetCore + " mem=" + targetMemory + "MHz");
 			// 真机日志里会出现"写成功但验证读不到"的假象（ 不是写失败，是回读后端没起）。
 			bool readbackReady = _hw.EnsureDirectGpuOverclock();
 			if (!readbackReady)
 			{
-				// ⭐ 失败要可见（原来 Ensure 只写 info 级日志 ⇒ 默认「仅错误」看不到）✅
+				//  失败要可见（原来 Ensure 只写 info 级日志 ⇒ 默认「仅错误」看不到）
 				Logger.WriteError("[gpu-oc] ⚠️ EnsureDirectGpuOverclock=false ⇒ 驱动回读后端未就绪"
 					+ "（NVAPI P0 写入通路不依赖它，下面照写；`VerifyAsync` 的回读校验会按\"读不到\"处理）");
 			}
 			bool ok = NvapiPStates.TrySetP0Offsets(targetCore, targetMemory, out int appliedCore, out int appliedMemory);
 			string detail = NvapiPStates.LastError;
-			// ⭐ 写后回读值**原样进日志**（⭐ 本机需要凭这一行判断"到底写没写进去"）✅
+			//  写后回读值原样进日志（ 当前设备需要凭这一行判断"到底写没写进去"）
 			Logger.WriteError($"[gpu-oc] 宝龙达 NVAPI P0：请求 core={targetCore} mem={targetMemory} MHz"
 				+ $" ⇒ ⭐ 写成功={ok} · 驱动回读 core={appliedCore} mem={appliedMemory} MHz"
 				+ $" · 回读后端就绪={readbackReady}"
 				+ (string.IsNullOrEmpty(detail) ? "" : " · " + detail));
-			// ⭐ 再单独比一次"配置目标 vs 驱动回读值"：⭐ 一致 = 已生效；不一致 = 如实报失败（⛔ 不假装）✅
+			//  再单独比一次"配置目标 vs 驱动回读值"：一致 = 已生效；不一致 = 如实报失败（ 不假装）
 			bool confirmed = ok && appliedCore == targetCore && appliedMemory == targetMemory;
 			if (ok && !confirmed)
 			{
@@ -492,7 +513,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			}
 			return confirmed;
 		}
-			// （本机：看看 GCU 厂商字段本身能不能写负值）：先打印厂商范围（只读、去重）
+			// （当前设备：看看 GCU 厂商字段本身能不能写负值）：先打印厂商范围（只读、去重）
 		if (!_hw.UsesBaolongda && _hw.DgpuGeneration != MROToolkit.Gpu.DgpuGenerationKind.NoDgpu)
 		{
 			string vendorRange = "[gpu-oc] 厂商字段范围：core=" + _hw.GpuCoreOffsetMinimum + ".." + _hw.GpuCoreOffsetMaximum
@@ -511,7 +532,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			&& _hw.DgpuGeneration != MROToolkit.Gpu.DgpuGenerationKind.NoDgpu
 			&& NvapiPStates.TryGetP0OffsetRange(out expCoreMin, out expCoreMax, out expMemMin, out expMemMax);
 		bool negativeRequest = on && (core < 0 || memory < 0);
-		// （实验：GCU 厂商字段直写负值）： **当前 GCU 机型负值走 WriteFirmwareField 原路径（14:02 实测 -95 Confirmed）**，本段是**死路径/未来兜底**，默认关闭（gpu_oc_gcu_negat
+		// （实验：GCU 厂商字段直写负值）：当前 GCU 机型负值走 WriteFirmwareField 原路径（14:02 实测 -95 Confirmed），本段是死路径/未来兜底，默认关闭（gpu_oc_gcu_negat
 		bool gcuNegativeFieldExperiment = AppConfig.Get("gpu_oc_gcu_negative_field", 0) != 0
 			&& !_hw.UsesBaolongda
 			&& _hw.DgpuGeneration != MROToolkit.Gpu.DgpuGenerationKind.NoDgpu;
@@ -528,7 +549,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 				+ (gcuMatch ? " ⇒ 成功（路径=GCU，已清 NVAPI 残留）" : "（被夹回/忽略）⇒ 回退 NVAPI"));
 			if (gcuMatch)
 			{
-				// ⭐ 成功走 GCU ⇒ 把 NVAPI 偏移清零，避免两套叠加 ✅
+				//  成功走 GCU ⇒ 把 NVAPI 偏移清零，避免两套叠加
 				List<KeyValuePair<string, string>> clearNvapi = new List<KeyValuePair<string, string>>(2)
 				{
 					new KeyValuePair<string, string>("GpuCoreClockOffsetOC", "0"),
@@ -564,14 +585,14 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 		}
 		if (_gcuNegativeFieldActive && !negativeRequest)
 		{
-			// ⭐ 从 GCU 负偏移切回 0/正值：GCU 字段按本次请求写（下面原路径），NVAPI 清零已在原逻辑；这里补日志 ✅
+			//  从 GCU 负偏移切回 0/正值：GCU 字段按本次请求写（下面原路径），NVAPI 清零已在原逻辑；这里补日志
 			Logger.WriteError("[gpu-oc] 实验：从 GCU 负偏移切回（core=" + core + " mem=" + memory + "）⇒ GCU 字段按本次请求写 0/正值");
 			_gcuNegativeFieldActive = false;
 		}
 		// 只要上次负偏移由 NVAPI 接管过就清零；GCU 字段 0/正值由下面原路径写
 		if (_gcuNvapiNegativeActive)
 		{
-			// ⭐ 从负值切回 0/正值：先用 NVAPI 写 0 清残留降频，再走原 GCU 字段路径 ✅
+			//  从负值切回 0/正值：先用 NVAPI 写 0 清残留降频，再走原 GCU 字段路径
 			Logger.WriteError("[gpu-oc] 实验：从负偏移切回 ⇒ 先 NVAPI 写 0 清残留（core=0 mem=0），再走 GCU 字段");
 			List<KeyValuePair<string, string>> clearFields = new List<KeyValuePair<string, string>>(2)
 			{
@@ -713,7 +734,7 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 		case PerfApplyVerify.PowerPlan:
 		{
 			string activePlan = WinPowerPlan.GetActivePlan();
-			return (activePlan.Length == 0) ? ((bool?)null) : new bool?(string.Equals(activePlan, step.Value, StringComparison.OrdinalIgnoreCase));
+			return (activePlan.Length == 0) ? ((bool?)null) : new bool?(WinPowerPlan.IsPlanConfirmed(step.Value, activePlan));
 		}
 		case PerfApplyVerify.CpuBoost:
 		{
@@ -734,8 +755,8 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			bool dcOk = (wantDc < 0) || (dcNow == wantDc);
 			return acOk && dcOk;
 		}
-		// (a)(b)（2026-10-09，实测现象「OK 按你说的」）：驱动/NVAPI 回读滞后可达 2~4 秒 ——
-		// 此刻"对不上"**不再判「设下去了，但读回来对不上」（那是 GPU 假失败）**，改回 null（= 已下发·待确认 Sent）；
+		// (a)(b)驱动/NVAPI 回读滞后可达 2~4 秒 ——
+		// 此刻"对不上"不再判「设下去了，但读回来对不上」（那是 GPU 假失败），改回 null（= 已下发·待确认 Sent）；
 		// 多拍重读（300ms/2s/4s + 每次 GCU 状态刷新）由 PerfLazyVerifier 在后台跑，读到一致自动升级为已确认。
 		case PerfApplyVerify.GpuClockOffset:
 			if (!_hw.DirectGpuOverclockBackendPresent)
@@ -750,9 +771,17 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			bool matchField = _hw.DriverGpuOverclockFieldMatches(step.WireKey, step.Number);
 			return matchField ? new bool?(true) : ((bool?)null);
 		case PerfApplyVerify.CpuPackagePower:
-			// 无界 / 星耀 APU：功耗墙走本机 SMU，回读只作诊断、不参与判定（同本机 SMU 应用判据）。
-			// 否则 GCU 模式下每次开机重放都被判「设下去了，但读回来对不上」⇒ 整单"未切换成功"、
-			// 风扇曲线存档被回滚，看起来就是"GCU 模式没有重放"。
+			// 无界 16 Pro 的 MSR 写入已在 IntelMsrPowerLimit 内完成写后回读；
+			// 这里不再用瞬时封装功耗判定，避免负载波动把已确认的写入误报为失败。
+			if (_hw.UsesWujie16ProWmi)
+			{
+				Logger.WriteLine("[perfmode] 无界 16 Pro：MSR 功耗墙已回读确认（"
+					+ (step.WireKey ?? step.Kind.ToString()) + "=" + step.Number + "）");
+				return true;
+			}
+			// 无界 / 星耀 APU：功耗墙走当前设备 SMU，回读只作诊断、不参与判定（同当前设备 SMU 应用判据）。
+			// 否则 TongfangGCU下每次开机重放都被判「设下去了，但读回来对不上」⇒ 整单"未切换成功"、
+			// 风扇曲线存档被回滚，看起来就是"TongfangGCU没有重放"。
 			if (_hw.SmuCustomApu)
 			{
 				Logger.WriteLine("[perfmode] 本机 SMU 功耗墙回读仅诊断（"
@@ -790,14 +819,22 @@ internal sealed class PerfModeBackend : IPerfModeBackend
 			return null;
 		}
 		// EC 直连：档位回读走本地 EC（GCU 不在时 OperatingMode 读不到，用它会假失败）。
-		if (_hw != null && MROToolkit.Hardware.GcuEcMode.IsEcMode && !_hw.IsGcuConnected)
+		if (_hw != null && MROToolkit.Hardware.TongfangControlModeService.IsEcMode && !_hw.IsGcuConnected)
 		{
 			int expectedVisual = PerfModeMapping.ToServiceMode((PerfModeKind)step.Number);
+			bool nucFamily = _hw.IsNucUmiFamily;
+			if (nucFamily && expectedVisual == 3)
+			{
+				return true;
+			}
 			long deadline = Environment.TickCount64 + 1200;
 			while (true)
 			{
-				if (MROToolkit.Hardware.GcuEcExperimental.TryReadVisualMode(out int ecVisual)
-					&& ecVisual == expectedVisual)
+				int ecVisual;
+				bool read = nucFamily
+					? MROToolkit.Hardware.NucPerformanceMode.TryReadVisualMode(out ecVisual)
+					: MROToolkit.Hardware.TongfangEcControl.TryReadVisualMode(out ecVisual);
+				if (read && ecVisual == expectedVisual)
 				{
 					return true;
 				}

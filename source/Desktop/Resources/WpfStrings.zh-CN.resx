@@ -502,7 +502,7 @@
     <value>水冷系统</value>
   </data>
   <data name="ChargeSliderToggle_Content" xml:space="preserve">
-    <value>启用无极限充功能(实验性)</value>
+    <value>无极限充(实验)</value>
   </data>
   <data name="ChargeLimitStatus_Text" xml:space="preserve">
     <value>读取充电阈值状态…</value>
@@ -750,6 +750,9 @@
   <data name="ReinstallPawnButton_Content" xml:space="preserve">
     <value>重新安装</value>
   </data>
+  <data name="PawnWebsiteButton_Content" xml:space="preserve">
+    <value>打开官网</value>
+  </data>
   <data name="SettingsWindow_Text_18" xml:space="preserve">
     <value>PawnIO 驱动</value>
   </data>
@@ -925,7 +928,7 @@
     <value>当前：平衡</value>
   </data>
   <data name="LightingPageView_Text" xml:space="preserve">
-    <value>全局灯光</value>
+    <value>灯光自动关闭时间</value>
   </data>
   <data name="LightingPageView_Text_2" xml:space="preserve">
     <value>键盘、灯带、Logo、铰链与同步灯</value>
@@ -1285,7 +1288,7 @@
     <value>停</value>
   </data>
   <data name="MainWindow_xaml_Content_3" xml:space="preserve">
-    <value>无极限充（实验性）</value>
+    <value>无极限充(实验)</value>
   </data>
   <data name="MainWindow_xaml_Content_5" xml:space="preserve">
     <value>自动刷新率</value>
@@ -2996,5 +2999,39 @@ GCU：{0} · 宝龙达：{1} · 无界：{2}</value>
   </data>
   <data name="FanCurveRestoreDefault_Content" xml:space="preserve">
     <value>恢复默认曲线</value>
+  </data>
+  <data name="ControlModeTongfangGcu" xml:space="preserve">
+    <value>TongfangGCU</value>
+  </data>
+  <data name="ControlModeTongfangEc" xml:space="preserve">
+    <value>TongfangEC</value>
+  </data>
+  <data name="ControlModeHint" xml:space="preserve">
+    <value>TongfangGCU 使用兼容官方后台的 GCUBridge/GCUService；TongfangEC 由本地 EC 接管。</value>
+  </data>
+  <data name="ControlModeSwitchToEcPrompt" xml:space="preserve">
+    <value>切换到 TongfangEC 会停止 GCU 服务。切换完成后需要重启软件，MROToolkit 将自动重启。
+
+继续切换？</value>
+  </data>
+  <data name="ControlModeSwitchToGcuPrompt" xml:space="preserve">
+    <value>切换到 TongfangGCU 会启动 GCU 服务。切换完成后需要重启软件，MROToolkit 将自动重启。
+
+继续切换？</value>
+  </data>
+  <data name="ControlModeCurrentFormat" xml:space="preserve">
+    <value>当前：{0}</value>
+  </data>
+  <data name="ControlModeInstallGcuRequired" xml:space="preserve">
+    <value>安装 GCU 服务后可切换到 TongfangGCU。</value>
+  </data>
+  <data name="ControlModeImportFinishedHint" xml:space="preserve">
+    <value>导入流程已结束：如提示安装成功，请把上方控制模式切到「TongfangGCU」并重启程序。</value>
+  </data>
+  <data name="ControlModeRemovedSuggestion" xml:space="preserve">
+    <value>GCU 已移除，建议切到「TongfangEC」后重启程序</value>
+  </data>
+  <data name="ControlModeCustomKeyHint" xml:space="preserve">
+    <value>自定义电脑实体性能模式按键：可改绑快捷开关或轮换自定义配置；仅在 TongfangEC 控制模式下生效。</value>
   </data>
 </root>

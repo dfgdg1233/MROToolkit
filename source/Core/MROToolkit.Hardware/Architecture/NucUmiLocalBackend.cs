@@ -2,7 +2,10 @@ using System.Collections.Generic;
 
 namespace MROToolkit.Hardware.Architecture;
 
-/// <summary>NUC/UMI 本地后端：没有独立 Logo 通道，灯带走本地 HID。</summary>
+/// <summary>
+/// NUC/UMI 本地后端：本地 ACPI/EC 通道。
+/// <para>NUC X15（LAPKC / NUC X15）灯带走专用 HDRAM 通道；其它 NUC/UMI 灯带走同方通用通道，按本地证据判定。</para>
+/// </summary>
 internal sealed class NucUmiLocalBackend : IBackendModule
 {
 	public BackendKind Kind => BackendKind.NucUmiLocal;
@@ -11,32 +14,14 @@ internal sealed class NucUmiLocalBackend : IBackendModule
 
 	public BackendFeatureDeclaration Declare(MachineFacts facts, FeatureProbe probe)
 	{
-		// Logo：本地证据 ⇒ 独立 USB Logo；MBlogoSupport ⇒ 与灯带同一路；能力位/状态上报 ⇒ 独立 Logo。
-		FeatureDeclaration logo = probe.EcLogoEvidence == true
-			? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.LocalHid, "本地独立 Logo 证据", new[] { "usb:IteLightingLocal.HasUsbLogo" })
-			: probe.LightbarMbLogoSupport == true
-				? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.LocalHid, "与灯带同一路的 Logo", new[] { "gcu:MBlogoSupport" })
-				: probe.LogoLightCapability || probe.LogoLightSeen
-					? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.LocalHid, "独立 Logo（能力位或状态上报）", new[] { "registry:Capabilities.LogoLight", "gcu:LogoLightStatusSeen" })
-					: new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "Logo 证据未采集", new string[0]);
-		List<string> sources = new List<string>();
-		if (probe.LightbarCapability)
-		{
-			sources.Add("registry:Capabilities.Lightbar");
-		}
-		if (probe.LightbarSeen)
-		{
-			sources.Add("gcu:LightbarStatusSeen");
-		}
-		if (facts.Identity?.IsIntelNuc == true || facts.Identity?.IsUmi == true)
-		{
-			sources.Add("identity:NucUmiLocal");
-		}
-		FeatureDeclaration lightbar = sources.Count > 0
+		// Logo 与灯带复用同方通用声明；NUC X15 的灯带保留专用 HDRAM 覆盖。
+		FeatureDeclaration logo = TongfangEcBackend.DeclareLogo(probe);
+		bool nucX15Lightbar = facts.Identity?.NucX15LightbarFamily == true;
+		FeatureDeclaration lightbar = nucX15Lightbar
 			? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.LocalHid,
-				"NUC/UMI 灯带走本地 HID", sources.ToArray())
-			: new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None,
-				"NUC/UMI 灯带证据未采集，回退旧判据", new string[0]);
+				"NUC X15 专用 HDRAM 灯带（本地通道）",
+				new[] { "identity:NucX15Lightbar", "manifest:lightbar=umi-hdram" })
+			: TongfangEcBackend.DeclareLightbar(probe);
 		FeatureDeclaration noOemDisplay = new FeatureDeclaration(FeatureAvailability.Unsupported,
 			BackendChannel.None, "NUC/UMI 没有 OEM 显示能力通道", new string[0]);
 		// 色彩增强走 Windows 本地 gamma/矩阵（与后端无关），校色走 Windows 颜色管理的本地 ICC。
@@ -55,7 +40,7 @@ internal sealed class NucUmiLocalBackend : IBackendModule
 		FeatureDeclaration refreshRate = new FeatureDeclaration(FeatureAvailability.Supported,
 			BackendChannel.Local, "Windows 显示通道", new[] { "win32:EnumDisplaySettings" });
 
-        // 显卡三项与性能档四项：能力位上报了就按上报判，没上报保持 Unknown（⛔ 不写 Unsupported）。
+        // 显卡三项与性能档四项：能力位上报了就按上报判，没上报保持 Unknown（ 不写 Unsupported）。
         FeatureDeclaration gpuMode4 = probe.GpuModeCapability
             ? new FeatureDeclaration(FeatureAvailability.Supported, BackendChannel.LocalHid, "能力位上报显卡模式", new[] { "registry:Capabilities.DgpuDirect" })
             : new FeatureDeclaration(FeatureAvailability.Unknown, BackendChannel.None, "能力位未上报显卡模式", new string[0]);
@@ -109,6 +94,8 @@ LocalHid
 				[FeatureId.FanBoost] = fanBoost,
 				[FeatureId.ChargeLimit] = chargeLimit,
 				[FeatureId.PerformanceMode] = performanceMode,
+				[FeatureId.ControlModeSwitch] = new FeatureDeclaration(FeatureAvailability.Unsupported,
+					BackendChannel.None, "NUC/UMI 仅使用本地 EC 控制", new[] { "identity:NucUmiLocal" }),
 				[FeatureId.RefreshRate] = refreshRate,
         [FeatureId.GpuModeSwitch] = gpuMode4,
         [FeatureId.GpuHotSwap] = gpuHotSwap4,

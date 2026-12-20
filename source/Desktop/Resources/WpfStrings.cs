@@ -281,6 +281,7 @@ public static class WpfStrings
     public static string SettingsWindow_Text_17 => Get("SettingsWindow_Text_17");
     public static string PawnStatus_Text => Get("PawnStatus_Text");
     public static string ReinstallPawnButton_Content => Get("ReinstallPawnButton_Content");
+    public static string PawnWebsiteButton_Content => Get("PawnWebsiteButton_Content");
     public static string SettingsWindow_Text_18 => Get("SettingsWindow_Text_18");
     public static string OfficialStatus_Text => Get("OfficialStatus_Text");
     public static string IsolationButton_Content => Get("IsolationButton_Content");
@@ -713,7 +714,7 @@ public static class WpfStrings
     public static string PawnInstallReturn => Get("PawnInstallReturn");
     public static string PawnInstallFailed => Get("PawnInstallFailed");
 
-    // 2026-10-26（task-33）：快捷开关/更多开关动态中文收口（磁贴标签与 开/关/自动/未知 状态、下发结果）。
+    // 快捷开关/更多开关动态中文收口（磁贴标签与 开/关/自动/未知 状态、下发结果）。
     public static string QuickTileToggled => Get("QuickTileToggled");
     public static string QuickTileToggleFailed => Get("QuickTileToggleFailed");
     public static string MoreSwitchToggled => Get("MoreSwitchToggled");
@@ -738,7 +739,7 @@ public static class WpfStrings
     public static string IgpuSavingCurrentUnsupported => Get("IgpuSavingCurrentUnsupported");
     public static string AutoOption => Get("AutoOption");
 
-    // 2026-10-26（task-35）：P2 动态中文收口（页面状态 / 后端状态 / 灯光 / 悬浮窗 / 屏幕与会话状态）。
+    // P2 动态中文收口（页面状态 / 后端状态 / 灯光 / 悬浮窗 / 屏幕与会话状态）。
     public static string PageStatusHome => Get("PageStatusHome");
     public static string PageStatusScreen => Get("PageStatusScreen");
     public static string PageStatusLighting => Get("PageStatusLighting");
@@ -785,7 +786,7 @@ public static class WpfStrings
     public static string StatusLightSavedOffline => Get("StatusLightSavedOffline");
     public static string StatusLightEditFailed => Get("StatusLightEditFailed");
 
-    // 2026-10-26（task-37）：自定义模式/快捷磁贴/首启窗口英文资源收口。
+    // 自定义模式/快捷磁贴/首启窗口英文资源收口。
     public static string CustomUnsetMark => Get("CustomUnsetMark");
     public static string CustomPowerWallUnsetHint => Get("CustomPowerWallUnsetHint");
     public static string CustomConfigSuffixFormat => Get("CustomConfigSuffixFormat");
@@ -798,7 +799,7 @@ public static class WpfStrings
     public static string QuickTilePickerMaxFormat => Get("QuickTilePickerMaxFormat");
     public static string QuickTilePickerMaxCurrentFormat => Get("QuickTilePickerMaxCurrentFormat");
 
-    // task-38: ServiceResult.Detail / remaining interactive status strings
+    // ServiceResult.Detail / remaining interactive status strings
     public static string StatusReadbackSuffix => Get("StatusReadbackSuffix");
     public static string UnitMinutesSuffix => Get("UnitMinutesSuffix");
     public static string UnitDevicesSuffix => Get("UnitDevicesSuffix");
@@ -932,7 +933,7 @@ public static class WpfStrings
     public static string OverlayUsbCPower => Get("OverlayUsbCPower");
     public static string OverlayExternalPower => Get("OverlayExternalPower");
 
-    // task-38 pass 2
+    //  pass 2
     public static string SettingsLoadExceptionPrefix => Get("SettingsLoadExceptionPrefix");
     public static string OverlayStateToggled => Get("OverlayStateToggled");
     public static string OverlayPositionReset => Get("OverlayPositionReset");
@@ -970,7 +971,7 @@ public static class WpfStrings
     public static string PowerSourceChangedReason => Get("PowerSourceChangedReason");
     public static string BatteryInfoDash => Get("BatteryInfoDash");
 
-    // task-38 pass 3
+    //  pass 3
     public static string LightTitleLogo => Get("LightTitleLogo");
     public static string LightTitleLightbar => Get("LightTitleLightbar");
     public static string LightTitleHinge => Get("LightTitleHinge");
@@ -1001,7 +1002,7 @@ public static class WpfStrings
     public static string LightSingleWhiteBacklight => Get("LightSingleWhiteBacklight");
     public static string ClosingParen => Get("ClosingParen");
 
-    // 2026-10-26（task-39）：剩余窗口英文资源收口（CPU 调优/键盘/灯编辑器/反馈/GPU 重启/显示效果/更新/外设来源）。
+    // 剩余窗口英文资源收口（CPU 调优/键盘/灯编辑器/反馈/GPU 重启/显示效果/更新/外设来源）。
     public static string CpuFmaxPrefix => Get("CpuFmaxPrefix");
     public static string CpuAutoApplyConfirm => Get("CpuAutoApplyConfirm");
     public static string CpuAutoApplyOn => Get("CpuAutoApplyOn");
@@ -1037,4 +1038,24 @@ public static class WpfStrings
     public static string PeripheralSourceBluetooth => Get("PeripheralSourceBluetooth");
     public static string PeripheralBluetoothDevice => Get("PeripheralBluetoothDevice");
     public static string PeripheralHidDeviceFormat => Get("PeripheralHidDeviceFormat");
+    public static string KeyboardLightingSourceNative => L("键盘灯效来源：MRT 原生", "Keyboard lighting source: MRT native");
+    public static string KeyboardLightingSourceTopLapRgb => L("键盘灯效来源：TopLapRGB", "Keyboard lighting source: TopLapRGB");
+    public static string KeyboardLightingSwitchToTopLapRgb => L("切换到 TopLapRGB", "Switch to TopLapRGB");
+    public static string KeyboardLightingSwitchToNative => L("切回 MRT 原生", "Switch to MRT native");
+    public static string KeyboardLightingNativeLockedHint => L("当前由 TopLapRGB 接管键盘灯效，点『打开控制台』调节；切回 MRT 原生后可在此编辑。", "Keyboard lighting is controlled by TopLapRGB. Use \"Open console\" to adjust; switch back to MRT native to edit here.");
+    public static string KeyboardLightingOpenConsole => L("打开控制台", "Open console");
+    public static string KeyboardLightingSwitching => L("正在切换…", "Switching...");
+    public static string KeyboardLightingSwitchToTopLapRgbFailed => L("切换到 TopLapRGB 失败，已回退 MRT 原生。", "Failed to switch to TopLapRGB; reverted to MRT native.");
+    public static string KeyboardLightingSwitchToNativeFailed => L("切回 MRT 原生失败，请重试。", "Failed to switch to MRT native; please try again.");
+
+    public static string ControlModeTongfangGcu => Get("ControlModeTongfangGcu");
+    public static string ControlModeTongfangEc => Get("ControlModeTongfangEc");
+    public static string ControlModeHint => Get("ControlModeHint");
+    public static string ControlModeSwitchToEcPrompt => Get("ControlModeSwitchToEcPrompt");
+    public static string ControlModeSwitchToGcuPrompt => Get("ControlModeSwitchToGcuPrompt");
+    public static string ControlModeCurrentFormat => Get("ControlModeCurrentFormat");
+    public static string ControlModeInstallGcuRequired => Get("ControlModeInstallGcuRequired");
+    public static string ControlModeImportFinishedHint => Get("ControlModeImportFinishedHint");
+    public static string ControlModeRemovedSuggestion => Get("ControlModeRemovedSuggestion");
+    public static string ControlModeCustomKeyHint => Get("ControlModeCustomKeyHint");
 }

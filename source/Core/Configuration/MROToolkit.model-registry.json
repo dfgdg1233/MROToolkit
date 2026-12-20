@@ -41,9 +41,38 @@
   },
   "machineManifests": [
     {
+      "id": "wujie-lnl",
+      "match": { "boardPrefixes": ["WUJIE Series-Lark4-LNL"], "biosPrefixes": ["EM_LNL"] },
+      "channels": {
+        "fanRpm": "none",
+        "controlMode": "none",
+        "performanceMode": "emdoor-wmi",
+        "customMode": "local",
+        "performanceProfile": "local",
+        "perfTuning": "local",
+        "turboMode": "emdoor-wmi",
+        "plCustom": "none",
+        "fanCurve": "none",
+        "fanBoost": "none",
+        "chargeLimit": "none",
+        "hotkey": "none",
+        "quickSwitch": "none",
+        "usbCharge": "none",
+        "acRecovery": "none",
+        "fnkey": "none",
+        "backlightAlways": "none",
+        "keyboardBacklight": "none",
+        "logoLight": "none",
+        "lightbar": "none",
+        "gpuModeSwitch": "none",
+        "gpuHotSwap": "none",
+        "igpuOnly": "none"
+      }
+    },
+    {
       "id": "tongfang-1020-ec",
       "profile": "tongfang.ec.1020",
-      "match": { "ecProjectIds": [1, 2, 3, 4, 5, 6, 7, 8, 10] }
+      "match": { "modelKeywords": ["X10Ti-S"], "ecProjectIds": [1, 2, 3, 4, 5, 6, 7, 8, 10] }
     },
     {
       "id": "IP3_ARN39",
@@ -94,8 +123,14 @@
     {
       "id": "umi-nuc",
       "profile": "tongfang.ec.core",
-      "match": { "boardPrefixes": ["LAPKC"], "modelKeywords": ["NUC X15"] },
-      "channels": { "performanceMode": { "channel": "wmi-umi" }, "lightbar": { "channel": "umi-hdram" }, "logoLight": "none" }
+      "match": { "cpuVendors": ["Intel"], "boardPrefixes": ["LAPKC"], "modelKeywords": ["NUC X15"] },
+      "channels": { "performanceMode": { "channel": "wmi-umi" }, "lightbar": { "channel": "umi-hdram" }, "logoLight": "none", "controlMode": "none" }
+    },
+    {
+      "id": "umi-intel",
+      "profile": "tongfang.ec.core",
+      "match": { "cpuVendors": ["Intel"], "modelKeywords": ["Umi", "NUC", "X15"] },
+      "channels": { "performanceMode": { "channel": "wmi-umi" }, "controlMode": "none" }
     },
     {
       "id": "baolongda-t14-wujie14",
@@ -162,6 +197,43 @@
           }
         },
         "customMode": { "channel": "smu" }
+      }
+    },
+    {
+      "id": "wujie16pro",
+      "match": { "modelKeywords": ["WUJIE16 Pro", "WUJIE 16 Pro"], "biosPrefixes": ["Q3ANWJ"] },
+      "channels": {
+        "performanceMode": "wujie16pro-wmi",
+        "turboMode": "wujie16pro-wmi",
+        "customMode": "local",
+        "performanceProfile": "local",
+        "perfTuning": "local",
+        "plCustom": "none",
+        "fanRpm": "ip3-lpc",
+        "fanCurve": "none",
+        "fanBoost": "none",
+        "chargeLimit": "none",
+        "controlMode": "none",
+        "keyboardBacklight": "none",
+        "logoLight": "none",
+        "lightbar": "none",
+        "hingeLight": "none",
+        "syncLight": "none",
+        "gpuModeSwitch": "none",
+        "gpuHotSwap": "none",
+        "igpuOnly": "none",
+        "hotkey": "none",
+        "quickSwitch": "none",
+        "usbCharge": "none",
+        "acRecovery": "none",
+        "tcc": "none",
+        "fnkey": "none",
+        "backlightAlways": "none",
+        "copilot": "none",
+        "modeSpy": "none",
+        "officePreset": "none",
+        "fanTelemetry": "none",
+        "fanTier": "none"
       }
     }
   ],

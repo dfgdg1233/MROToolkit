@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
@@ -283,6 +283,7 @@ public partial class MainWindow
         CalibrationIccCombo.SelectionChanged += CalibrationIccCombo_SelectionChanged;
         ScreenCalibrationOptionsCombo.SelectionChanged += CalibrationOptions_SelectionChanged;
         ScreenPageEventControl1.Click += CalibrationImportIcc_Click;
+        _screenView!.CalibrationDeleteIccButton.Click += CalibrationDeleteIcc_Click;
         ScreenEffectToggle.Click += ScreenEffectToggle_Click;
         ScreenPageEventControl2.Click += ScreenEffectReset_Click;
         DisplayParametersApplyButton.Click += DisplayParametersApply_Click;
