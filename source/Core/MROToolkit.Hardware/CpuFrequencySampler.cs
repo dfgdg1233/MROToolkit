@@ -13,11 +13,12 @@ internal enum CpuFrequencySource
 	None,
 	IntelAperfMperf,
 	NtPowerInformation,
-	PdhPerCore
+	PdhPerCore,
+	PdhTotal
 }
 
 /// <summary>
-/// 全核 CPU 有效频率采样：Intel APERF/MPERF → Windows 处理器电源接口 → 分核心 PDH。
+/// Intel 优先 APERF/MPERF，AMD 优先 Windows 总体性能计数器；再回退电源接口和分核心 PDH。
 /// </summary>
 internal sealed class CpuFrequencySampler : IDisposable
 {
@@ -56,6 +57,10 @@ internal sealed class CpuFrequencySampler : IDisposable
 	private readonly IntelAperfFrequencyReader _aperfReader = new();
 	private readonly int _packageBaseMhz;
 	private readonly int _packageMaximumMhz;
+	private PerformanceCounter? _totalCounter;
+	private long _nextTotalInitTick;
+	private long _totalSampleTick;
+	private int? _lastTotalMhz;
 	private List<PdhCoreCounter>? _pdhCounters;
 	private int _initializingPdh;
 	private long _nextPdhInitializationTick;
@@ -95,6 +100,7 @@ internal sealed class CpuFrequencySampler : IDisposable
 		CpuFrequencySource.IntelAperfMperf => "Intel APERF/MPERF",
 		CpuFrequencySource.NtPowerInformation => "Windows 处理器电源接口",
 		CpuFrequencySource.PdhPerCore => "分核心性能计数器",
+		CpuFrequencySource.PdhTotal => "Windows 总体性能计数器",
 		_ => "CPU 频率"
 	};
 
@@ -116,6 +122,13 @@ internal sealed class CpuFrequencySampler : IDisposable
 			return aperfMhz;
 		}
 
+		// 部分 Ryzen 的 CurrentMhz 恒等于标称频率，不能据此判断实时速度。
+		if (CpuVendor.IsAmd && SampleTotalPerformance() is int totalMhz)
+		{
+			SetSource(CpuFrequencySource.PdhTotal);
+			return totalMhz;
+		}
+
 		if (TrySampleNtPowerInformation(out int ntMhz))
 		{
 			SetSource(CpuFrequencySource.NtPowerInformation);
@@ -129,6 +142,79 @@ internal sealed class CpuFrequencySampler : IDisposable
 			SetSource(CpuFrequencySource.PdhPerCore);
 		}
 		return pdhMhz;
+	}
+
+	internal static int? PerformanceMhz(double percent, int baseMhz, int maximumMhz)
+	{
+		// 睿频时可超过 100%；_Total 已按活动周期汇总，无需再平均各核心。
+		double mhz = percent * baseMhz / 100.0;
+		return IsWithinPlausibleRange(mhz, baseMhz, maximumMhz) && mhz >= 1
+			? (int)Math.Round(mhz) : null;
+	}
+
+	private int? SampleTotalPerformance()
+	{
+		lock (_sync)
+		{
+			if (_disposed || _packageBaseMhz <= 0)
+				return null;
+			long now = Environment.TickCount64;
+			if (_totalCounter == null)
+			{
+				if (now >= _nextTotalInitTick)
+				{
+					_nextTotalInitTick = long.MaxValue;
+					Task.Run(InitializeTotalCounter);
+				}
+				return null;
+			}
+			// 首页和悬浮窗可能连续请求；差分计数器需要足够长的采样窗口。
+			if (now - _totalSampleTick < 800)
+				return _lastTotalMhz;
+			try
+			{
+				float percent = _totalCounter.NextValue();
+				_totalSampleTick = now;
+				_lastTotalMhz = PerformanceMhz(percent, _packageBaseMhz, _packageMaximumMhz);
+				return _lastTotalMhz;
+			}
+			catch
+			{
+				_totalCounter.Dispose();
+				_totalCounter = null;
+				_lastTotalMhz = null;
+				_nextTotalInitTick = now + 30000;
+				return null;
+			}
+		}
+	}
+
+	private void InitializeTotalCounter()
+	{
+		PerformanceCounter? counter = null;
+		try
+		{
+			counter = new PerformanceCounter(CategoryName, CounterName, "_Total", readOnly: true);
+			counter.NextValue(); // 首次仅建立基线。
+			lock (_sync)
+			{
+				if (!_disposed)
+				{
+					_totalCounter = counter;
+					_totalSampleTick = Environment.TickCount64;
+					counter = null;
+				}
+			}
+		}
+		catch
+		{
+			lock (_sync)
+				_nextTotalInitTick = Environment.TickCount64 + 30000;
+		}
+		finally
+		{
+			counter?.Dispose();
+		}
 	}
 
 	private bool TryGetFreshAperf(out int mhz)
@@ -516,6 +602,8 @@ internal sealed class CpuFrequencySampler : IDisposable
 				return;
 			}
 			_disposed = true;
+			_totalCounter?.Dispose();
+			_totalCounter = null;
 			counters = _pdhCounters;
 			_pdhCounters = null;
 		}

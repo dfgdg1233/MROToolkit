@@ -64,6 +64,8 @@ internal sealed class CpuUsageSampler : IDisposable
 
 	private bool _systemTimesPrimed;
 
+	private long _systemTimesTick;
+
 	private ulong _prevIdle;
 
 	private ulong _prevKernel;
@@ -138,6 +140,8 @@ internal sealed class CpuUsageSampler : IDisposable
 					//    不要因为 >100 就判无效 —— 那会让来源在"性能计数器 / GetSystemTimes"之间来回跳
 					if (float.IsFinite(pct) && pct >= 0f)
 					{
+						// 恢复主计数器后丢弃旧差分基线，否则下次回退会平均整个正常运行期。
+						_systemTimesPrimed = false;
 						value = (int)Math.Round(Math.Clamp(pct, 0f, 100f));
 						source = "性能计数器 " + CategoryName + "/" + InstanceName + "/" + _counterName;
 					}
@@ -246,6 +250,7 @@ internal sealed class CpuUsageSampler : IDisposable
 		}
 		if (!GetSystemTimes(out FileTime idleTime, out FileTime kernelTime, out FileTime userTime))
 		{
+			_systemTimesPrimed = false;
 			_nextSystemTimesRetryTick = now + 30000;
 			Logger.WriteLineThrottled("cpu-usage", "CPU 占用：GetSystemTimes 调用失败 ⇒ 30 s 后重试", 60000);
 			return null;
@@ -253,32 +258,31 @@ internal sealed class CpuUsageSampler : IDisposable
 		ulong idle = idleTime.ToUInt64();
 		ulong kernel = kernelTime.ToUInt64();
 		ulong user = userTime.ToUInt64();
-		if (!_systemTimesPrimed)
-		{
-			_prevIdle = idle;
-			_prevKernel = kernel;
-			_prevUser = user;
-			_systemTimesPrimed = true;
+		return UpdateSystemTimes(now, idle, kernel, user);
+	}
+
+	// 仅在 _sync 锁内调用。跨休眠或计数器回退时重新建立基线，不把异常差值当成 0% 或 100%。
+	internal int? UpdateSystemTimes(long now, ulong idle, ulong kernel, ulong user)
+	{
+		long elapsed = now - _systemTimesTick;
+		bool reset = !_systemTimesPrimed || elapsed < 0 || elapsed > 15000
+			|| idle < _prevIdle || kernel < _prevKernel || user < _prevUser;
+		if (!reset && elapsed < MinSampleIntervalMs)
 			return null;
-		}
-		ulong idleDelta = idle - _prevIdle;
-		ulong kernelDelta = kernel - _prevKernel;
-		ulong userDelta = user - _prevUser;
+		ulong idleDelta = reset ? 0 : idle - _prevIdle;
+		ulong kernelDelta = reset ? 0 : kernel - _prevKernel;
+		ulong userDelta = reset ? 0 : user - _prevUser;
+		_systemTimesPrimed = true;
+		_systemTimesTick = now;
 		_prevIdle = idle;
 		_prevKernel = kernel;
 		_prevUser = user;
+		if (reset || kernelDelta > ulong.MaxValue - userDelta)
+			return null;
 		ulong total = kernelDelta + userDelta;
-		if (total == 0L)
-		{
+		if (total == 0 || idleDelta > total)
 			return null;
-		}
-		ulong busy = (total > idleDelta) ? (total - idleDelta) : 0L;
-		double pct = busy * 100.0 / total;
-		if (!double.IsFinite(pct))
-		{
-			return null;
-		}
-		return (int)Math.Round(Math.Clamp(pct, 0.0, 100.0));
+		return (int)Math.Round((total - idleDelta) * 100.0 / total);
 	}
 
 	private void InvalidateCounterLocked(string reason)

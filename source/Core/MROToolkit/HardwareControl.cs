@@ -801,6 +801,8 @@ public static class HardwareControl
 			cpuPowerSampler = null;
 			cpuFreqSampler?.Dispose();
 			cpuFreqSampler = null;
+			cpuFreqLiveThisRound = false;
+			cpuFrequency = 0;
 			//  （当前设备：CPU 占用率显示不对）：停采样器（ 不留后台性能计数器 ）
 			cpuUsageSampler?.Dispose();
 			cpuUsageSampler = null;
@@ -1840,8 +1842,7 @@ public static class HardwareControl
 			cpuFan = hw.CpuFanDuty;
 			cpuFanRPM = hw.CpuFanRpm;
 			midFan = null;
-			// CPU 频率不再使用 GCU/EC 上报，由本地采样器按 APERF/MPERF、Windows
-			// 处理器电源接口、分核心性能计数器的顺序取值。
+			// CPU 频率由 CpuFrequencySampler 根据处理器厂商选择本地采样源。
 			gpuTemp = hw.GpuTemp;
 			gpuUsage = hw.GpuUsage;
 			gpuFan = hw.GpuFanDuty;
@@ -2298,24 +2299,20 @@ public static class HardwareControl
 		// CPU 实时频率采样（性能计数器，任务管理器同源）。与 LHM/NVML 无关，
 		// 放在隔离检查之前：即使本地功耗采样链降级停用，频率依然实时刷新。悬浮窗开启时
 		// 由 Overlay 的 1000ms Timer 驱动（每次 Tick 都经 ReadSensorsOverlay → SampleLocalPower）。
+		// 频率全部来源失败时不能将上轮数值再发布为实时值；仍允许后续传感器补值。
+		cpuFreqLiveThisRound = false;
+		cpuFrequency = 0;
 		TryStep(delegate
 		{
-			cpuFreqLiveThisRound = false;
 			int? perfFreq = cpuFreqSampler?.Sample();
 			if (perfFreq.HasValue)
 			{
 				cpuFreqLiveThisRound = true;
-				if (perfFreq.Value > 0)
-				{
-					cpuFrequency = perfFreq.Value;
+				cpuFrequency = Math.Max(0, perfFreq.Value);
+				if (cpuFrequency > 0)
 					NoteCpuFreqSource(cpuFreqSampler?.SourceLabel ?? "CPU 频率", cpuFrequency);
-				}
-				else
-				{
-					cpuFrequency = 0;
-				}
 			}
-		}, "cpu-freq-sample");
+		}, "cpu-freq-sample", countsAsHealthFailure: false);
 		//  （当前设备：CPU/GPU 占用率显示不对）：CPU 占用率本地采样
 		//    放在 `_localSamplingQuarantined` / LHM/NVML 闸门之前：它只碰性能计数器 / GetSystemTimes
 		//      （ 不是 LHM/NVML 原生句柄 ）⇒ 采样链降级时也能出值

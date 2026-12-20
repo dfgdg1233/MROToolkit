@@ -34,6 +34,31 @@ public class CorePolicyTests
     }
 
     [Fact]
+    public void CpuUsageFallbackResetsOnGapsAndCounterRollback()
+    {
+        using var usage = new CpuUsageSampler();
+        Assert.Null(usage.UpdateSystemTimes(1000, 100, 200, 100));
+        Assert.Null(usage.UpdateSystemTimes(1100, 110, 210, 100));
+        Assert.Equal(25, usage.UpdateSystemTimes(2000, 175, 275, 125));
+        Assert.Null(usage.UpdateSystemTimes(32000, 275, 375, 125));
+        Assert.Equal(0, usage.UpdateSystemTimes(33000, 375, 475, 125));
+        Assert.Null(usage.UpdateSystemTimes(34000, 1, 2, 3));
+        Assert.Equal(100, usage.UpdateSystemTimes(35000, 1, 52, 53));
+        Assert.Null(usage.UpdateSystemTimes(36000, 201, 102, 103));
+    }
+
+    [Fact]
+    public void CpuPerformanceConvertsTotalAndPreservesBoost()
+    {
+        Assert.Equal(3140, CpuFrequencySampler.PerformanceMhz(78.5, 4000, 8000));
+        Assert.Equal(5000, CpuFrequencySampler.PerformanceMhz(125, 4000, 8000));
+        Assert.Null(CpuFrequencySampler.PerformanceMhz(0, 4000, 8000));
+        Assert.Null(CpuFrequencySampler.PerformanceMhz(double.NaN, 4000, 8000));
+        Assert.Null(CpuFrequencySampler.PerformanceMhz(300, 4000, 8000));
+        Assert.Null(CpuFrequencySampler.PerformanceMhz(75, 0, 0));
+    }
+
+    [Fact]
     public void CpuFrequencySamplerRejectsValuesAboveKnownOrFallbackLimit()
     {
         var cases = new (double Mhz, int BaseMhz, int ReportedMaxMhz, bool Expected)[]
