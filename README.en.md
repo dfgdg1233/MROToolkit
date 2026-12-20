@@ -4,6 +4,8 @@
 
 [中文](README.md) · **English**
 
+> **Fork update** · [CCXEnhanced V2](release/CCXEnhanced-0.1.1.0.zip) checks the host-reported tuning state before scheduled reapplication. Rebuild this fork to get the CPU monitoring fixes in Core. See the [plugin guide](release/README.md) for installation and rollback.
+
 **MROToolkit (MRT)** is a free, open-source Windows laptop control utility for Mechrevo and select compatible models.
 
 <a href="docs/images/dashboard-wide.png"><img src="docs/images/dashboard-wide.png" alt="MROToolkit wide dashboard" width="620"></a>

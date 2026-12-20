@@ -6,6 +6,8 @@
 
 > **Fork 说明**：本 fork 基于上游 `0.1.1alpha9`（`dev`，提交 `375bba47`），保留通用插件宿主与 `CCXEnhanced` 插件发行包。插件安装、宿主改动与限制见 [release/README.md](release/README.md)。
 
+> **本分支更新** · [CCXEnhanced V2 插件包](release/CCXEnhanced-0.1.1.0.zip) 会在定时刷新前核对调校状态。AMD CPU 频率与占用率修复包含在本分支的 Core 源码中，需重新构建宿主。详见[安装和回退说明](release/README.md)。
+
 **MROToolkit（MRT）** 是一款免费开源的 Windows 笔记本控制工具，面向机械革命及部分兼容机型。你可以在同一个窗口里切换性能模式、调整风扇曲线、管理充电上限，也可以在游戏时用悬浮窗查看温度、功耗和风扇转速。
 
 [下载与版本记录](https://github.com/xmsjx/MROToolkit/releases) · [机型兼容性](#机型兼容性) · [反馈问题](https://github.com/xmsjx/MROToolkit/issues) · [从源码构建](#从源码构建)
