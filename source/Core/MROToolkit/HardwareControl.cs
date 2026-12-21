@@ -60,7 +60,8 @@ public static class HardwareControl
 	/// <summary>：ACPI 热区兜底只记一次日志。</summary>
 	private static int _acpiCpuTempLogged;
 
-	private static readonly ThermalZoneSampler ThermalZone = new();
+	private static readonly ThermalZoneSampler ThermalZonePdh = new();
+	private static readonly IsolatedThermalZoneSampler ThermalZone = new(ThermalZonePdh.Sample);
 	private static int _thermalZoneCelsius;
 
 	internal static int ThermalZoneCelsius => Volatile.Read(ref _thermalZoneCelsius);
@@ -908,7 +909,8 @@ public static class HardwareControl
 				Interlocked.Exchange(ref _localSamplingPumpQuarantined, 1);
 				System.Threading.Timer stuckPump = _localSamplingPump;
 				stuckPump?.Change(Timeout.Infinite, Timeout.Infinite);
-				Logger.WriteError("[pump] 采样泵回调超过 15 s 未返回 ⇒ 判定原生调用卡死；已隔离 NVML 并停用采样泵（本进程不再重试）");
+				Logger.WriteError("[pump] 采样泵回调超过 15 s 未返回 ⇒ 本回调已卡住，停用常驻采样泵（本进程不再重试）；界面旧读数不可当作实时值");
+				// 不再把采样泵卡死误归因于 NVML；实机抓栈确认本次是 ThermalZoneSampler.Sample（已隔离到独立线程）。
 				NvmlHelper.QuarantineAfterNativeHang("采样泵回调卡死（>15s 未返回）");
 				return;
 			}
@@ -1089,7 +1091,9 @@ public static class HardwareControl
 				vendorCelsius = hw.ReadFreshGcuCpuTemperature(CpuTempFreshAge);
 		}
 		Interlocked.Exchange(ref _cpuTempLastFunc22Celsius, func22Raw);
-		int acpi = ThermalZone.Sample();
+		// PDH thermal-zone 可能阻塞数分钟（实机抓栈确认卡在 PdhCollectQueryData）。
+		// 仅由隔离后台线程请求，泵只取上次结果；超时后永久隔离该源，不等待回归。
+		int acpi = ThermalZone.RequestSample();
 		Volatile.Write(ref _thermalZoneCelsius, acpi);
 		//  ④ 交叉校验 + 「LHM 是否在刷新」判定（ 当前设备方向：先用日志证明、再决定换不换源 ）
 		NoteCpuTempCrossCheck(lhmCelsius, acpi);
