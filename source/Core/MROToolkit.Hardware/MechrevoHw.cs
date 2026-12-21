@@ -12279,6 +12279,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 
 	public bool EnsureDirectGpuOverclock()
 	{
+		if (!NvidiaRuntimePolicy.IsEnabled) return false;
 		lock (_gpuOverclockLock)
 		{
 			if (_gpuOverclock != null)
@@ -12325,6 +12326,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 	internal bool TryGetDirectGpuOverclockReadback(out int core, out int memory)
 	{
 		core = (memory = 0);
+		if (!NvidiaRuntimePolicy.IsEnabled) return false;
 		lock (_gpuOverclockLock)
 		{
 			if (_gpuOverclock == null && _gpuOverclockFactory != null)
@@ -12457,6 +12459,7 @@ private bool IsLighbar4Lightbar => !string.IsNullOrWhiteSpace(LightbarStatusType
 
 	internal async Task<bool> ApplyGpuOverclockAsync(IReadOnlyCollection<KeyValuePair<string, string>> fields, CancellationToken cancellationToken = default(CancellationToken))
 	{
+		if (!NvidiaRuntimePolicy.IsEnabled) return false;
 		int? core = null;
 		int? memory = null;
 		bool? enabled = null;
