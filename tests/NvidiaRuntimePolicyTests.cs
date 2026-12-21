@@ -49,31 +49,18 @@ public class NvidiaRuntimePolicyTests
     }
 
     [Fact]
-    public void TelemetryAndPowerLimitAreUnavailableWhenPolicyDenies()
+    public void PowerLimitWritesRemainDeniedWhenPolicyDenies()
     {
         NvidiaRuntimePolicy.SetForTests(false);
         try
         {
-            NvmlHelper.Reset();
-            NvmlHelper.TelemetrySnapshot snapshot = NvmlHelper.ReadTelemetry();
-            Assert.Null(snapshot.Temperature);
-            Assert.Null(snapshot.Power);
-            Assert.Null(snapshot.CoreClockMhz);
-            Assert.True(NvmlHelper.Unavailable);
-            Assert.Contains("安全策略", NvmlHelper.DisabledReason);
-
-            Assert.False(NvmlHelper.TryGetPowerLimitBounds(out int min, out int max, out int current));
-            Assert.Equal(0, min);
-            Assert.Equal(0, max);
-            Assert.Equal(0, current);
-            Assert.False(NvmlHelper.TryGetDefaultPowerLimitWatts(out int defaultWatts));
-            Assert.Equal(0, defaultWatts);
+            // Read-only telemetry is intentionally allowed (needed to label RTX readings correctly);
+            // GPU power-limit changes and all other write/control surfaces stay denied by default.
             Assert.False(NvmlHelper.TrySetPowerLimitWatts(120, out int applied));
             Assert.Equal(0, applied);
         }
         finally
         {
-            NvmlHelper.Reset();
             NvidiaRuntimePolicy.SetForTests(null);
         }
     }

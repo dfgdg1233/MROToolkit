@@ -6,8 +6,8 @@ using MROToolkit.Gpu;
 namespace MROToolkit.Desktop.Services;
 
 /// <summary>
-/// 已知会让 NVML 原生调用 0xc0000005 的机型：在 WPF 进程内永久停用 NVML，
-/// GPU 温度/占用率/频率走 GCU，功耗/显存频率走 nvidia-smi 子进程。
+/// NVIDIA 写/控制路径默认拒绝；只读遥测仍通过带超时的 nvidia-smi 子进程工作，
+/// 不恢复任何 NVAPI 写入或 GPU 调校能力。
 /// </summary>
 internal static class NvmlSafetyPolicy
 {
@@ -15,13 +15,11 @@ internal static class NvmlSafetyPolicy
     {
         if (!NvidiaRuntimePolicy.IsEnabled)
         {
-            // 安全优先：整机所有 NVIDIA 厂商入口默认关闭，主程序不再加载 NVAPI/NVML。
-            // 这是进程级门控；只有显式 opt-in 后才允许上方各边界的真实调用。
-            NvmlHelper.DisableNativeForProcess(NvidiaRuntimePolicy.DisabledReason);
-            Logger.WriteLine("NVIDIA 运行策略：" + NvidiaRuntimePolicy.DisabledReason);
+            // 只拒绝写/控制路径；只读遥测保留，否则 GPU 监控会把核显数据误标成 RTX。
+            Logger.WriteLine("NVIDIA 运行策略：写入/控制路径默认拒绝（需显式 opt-in）；允许受控只读遥测。");
             return;
         }
-        Logger.WriteLine("NVIDIA 运行策略：已显式 opt-in；GPU 遥测/调校入口恢复可用。");
+        Logger.WriteLine("NVIDIA 运行策略：已显式 opt-in；GPU 写入/控制入口恢复可用。");
     }
 
     private static string ReadBiosValue(string name)

@@ -39,9 +39,6 @@ public static class NvmlHelper
     {
         lock (_lock)
         {
-            // Safety policy is the outermost gate: no PnP probe, no nvidia-smi spawn.
-            if (PolicyBlockedLocked())
-                return default;
             if (_displaySuspended)
                 return default;
 
@@ -107,7 +104,7 @@ public static class NvmlHelper
         {
             lock (_lock)
             {
-                if (!NvidiaRuntimePolicy.IsEnabled || _disabled)
+                if (_disabled)
                 {
                     return true;
                 }
@@ -202,7 +199,7 @@ public static class NvmlHelper
         }
     }
 
-    internal static string DisabledReason => !NvidiaRuntimePolicy.IsEnabled ? NvidiaRuntimePolicy.DisabledReason : _disabledReason;
+    internal static string DisabledReason => _disabledReason;
 
     public static void Init()
     {
@@ -327,6 +324,8 @@ public static class NvmlHelper
     internal static bool TrySetPowerLimitWatts(int watts, out int appliedW)
     {
         appliedW = 0;
+        // Read-only telemetry is allowed, but changing GPU power limits stays opt-in.
+        if (!NvidiaRuntimePolicy.IsEnabled) return false;
         int min;
         int max;
         int current;
@@ -355,18 +354,9 @@ public static class NvmlHelper
         return Math.Abs(appliedW - want) <= 1;
     }
 
-    private static bool PolicyBlockedLocked()
-    {
-        if (NvidiaRuntimePolicy.IsEnabled) return false;
-        _notApplicable = false;
-        _disabledReason = NvidiaRuntimePolicy.DisabledReason;
-        ClearSnapshotLocked();
-        return true;
-    }
-
     private static void RefreshLocked(bool presenceConfirmed = false)
     {
-        if (PolicyBlockedLocked() || _disabled || _displaySuspended)
+        if (_disabled || _displaySuspended)
         {
             return;
         }

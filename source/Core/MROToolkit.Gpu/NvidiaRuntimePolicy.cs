@@ -4,10 +4,10 @@ using System.Threading;
 namespace MROToolkit.Gpu;
 
 /// <summary>
-/// Process-wide safety boundary for every NVIDIA vendor path (NVAPI, NVML,
-/// nvidia-smi and GPU overclock helpers). The default is deny: a stock build
-/// must not load vendor DLLs or start nvidia-smi unless an operator explicitly
-/// opts in for this process.
+/// Process-wide safety boundary for NVIDIA write/control paths (NVAPI,
+/// GPU overclock helpers, power-limit changes). The default is deny for all
+/// writes. Read-only telemetry via a bounded nvidia-smi subprocess remains
+/// available so GPU readings are labelled from the correct device.
 ///
 /// Opt in with either:
 ///   * environment variable MROTOOLKIT_ENABLE_NVIDIA=1 (takes precedence), or
@@ -37,7 +37,7 @@ internal static class NvidiaRuntimePolicy
     }
 
     internal static string DisabledReason =>
-        "NVIDIA 驱动栈已被安全策略禁用（默认）。不会调用 NVAPI/NVML/nvidia-smi；如确需启用，请设置 " + EnvironmentVariable + "=1 或配置 " + ConfigKey + "=1 后重启。";
+        "NVIDIA 写入/控制路径已被安全策略禁用（默认）。只读遥测仍可用；如确需启用写入，请设置 " + EnvironmentVariable + "=1 或配置 " + ConfigKey + "=1 后重启。";
 
     /// <summary>Pure opt-in parser used by policy and tests.</summary>
     internal static bool IsOptedIn(string? environmentValue, int configValue)
