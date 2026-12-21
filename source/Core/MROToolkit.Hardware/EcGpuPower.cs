@@ -268,6 +268,8 @@ internal static class EcGpuPower
     internal static bool TryGetLinkedPowerRange(MechrevoHw? hw, out GpuPowerBudget budget)
     {
         budget = default;
+        // 同一安全边界也挡住直接 nvidia-smi 查询及后续 EC/dGPU 功耗写入。
+        if (!MROToolkit.Gpu.NvidiaRuntimePolicy.IsEnabled) return false;
         if (hw == null || !UsesLinkedPower(hw) || !AcpiDriverEc.IsAvailable()
             || MROToolkit.Gpu.GpuRouteProbe.ReadPresence() != MROToolkit.Gpu.DgpuPresence.Present)
             return false;
@@ -364,6 +366,7 @@ internal static class EcGpuPower
     {
         defaultW = 0;
         maxW = 0;
+        if (!MROToolkit.Gpu.NvidiaRuntimePolicy.IsEnabled) return false;
         try
         {
             string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "nvidia-smi.exe");

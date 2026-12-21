@@ -72,6 +72,7 @@ internal static class NvapiPStates
 	{
 		coreMhz = 0;
 		memMhz = 0;
+		if (!NvidiaRuntimePolicy.IsEnabled) { _lastError = NvidiaRuntimePolicy.DisabledReason; return false; }
 		lock (Gate)
 		{
 			_lastError = string.Empty;
@@ -114,6 +115,7 @@ internal static class NvapiPStates
 		coreMaxMhz = 0;
 		memMinMhz = 0;
 		memMaxMhz = 0;
+		if (!NvidiaRuntimePolicy.IsEnabled) { _lastError = NvidiaRuntimePolicy.DisabledReason; return false; }
 		lock (Gate)
 		{
 			_lastError = string.Empty;
@@ -165,6 +167,7 @@ internal static class NvapiPStates
 	{
 		appliedCoreMhz = 0;
 		appliedMemMhz = 0;
+		if (!NvidiaRuntimePolicy.IsEnabled) { _lastError = NvidiaRuntimePolicy.DisabledReason; return false; }
 		lock (Gate)
 		{
 			_lastError = string.Empty;
@@ -263,6 +266,7 @@ internal static class NvapiPStates
 		api = null;
 		gpu = IntPtr.Zero;
 		error = null;
+		if (!NvidiaRuntimePolicy.IsEnabled) { error = NvidiaRuntimePolicy.DisabledReason; return false; }
 		try
 		{
 			api = NvapiApi.Load();

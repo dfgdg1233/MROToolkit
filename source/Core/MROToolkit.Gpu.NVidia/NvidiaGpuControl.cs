@@ -123,6 +123,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	internal static bool TryGetActiveDgpuApplications(out IReadOnlyList<DgpuApplication> applications)
 	{
+		if (!NvidiaRuntimePolicy.IsEnabled) { applications = Array.Empty<DgpuApplication>(); return false; }
 		PhysicalGPU internalDiscreteGpu = GetInternalDiscreteGpu();
 		if ((object)internalDiscreteGpu == null)
 		{
@@ -374,6 +375,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public bool Refresh()
 	{
+		if (!NvidiaRuntimePolicy.IsEnabled) { return false; }
 		if (!IsValid)
 		{
 			return false;
@@ -509,6 +511,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	private static bool RunPowershellCommand(string script, int timeoutMs = 0)
 	{
+		if (!NvidiaRuntimePolicy.IsEnabled) return false;
 		try
 		{
 			ProcessHelper.RunCMD("powershell", script, null, timeoutMs);
@@ -523,6 +526,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public int GetMaxGPUCLock()
 	{
+		if (!NvidiaRuntimePolicy.IsEnabled || !IsValid) return -1;
 		PhysicalGPU internalGpu = _internalGpu;
 		try
 		{
@@ -539,6 +543,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public int SetMaxGPUClock(int clock)
 	{
+		if (!NvidiaRuntimePolicy.IsEnabled) return -1;
 		if (clock < MinClockLimit || clock >= 3000)
 		{
 			clock = 0;
@@ -560,6 +565,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public static void RestartNvContainer()
 	{
+		if (!NvidiaRuntimePolicy.IsEnabled) return;
 		if (ProcessHelper.IsUserAdministrator())
 		{
 			RunPowershellCommand("Restart-Service -Name 'NvContainerLocalSystem' -Force", 30000);
@@ -568,6 +574,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public static void RestartNVService()
 	{
+		if (!NvidiaRuntimePolicy.IsEnabled) return;
 		if (ProcessHelper.IsUserAdministrator())
 		{
 			RunPowershellCommand("Restart-Service -Name 'NVDisplay.ContainerLocalSystem' -Force", 30000);
@@ -577,6 +584,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	public static void StopNVService()
 	{
+		if (!NvidiaRuntimePolicy.IsEnabled) return;
 		if (ProcessHelper.IsUserAdministrator())
 		{
 			RunPowershellCommand("Stop-Service -Name 'NvContainerLocalSystem' -Force", 30000);
@@ -613,6 +621,7 @@ public class NvidiaGpuControl : IGpuControl, IDisposable, IGpuOverclockControl
 
 	private static PhysicalGPU? GetInternalDiscreteGpu()
 	{
+		if (!NvidiaRuntimePolicy.IsEnabled) return null;
 		try
 		{
 			PhysicalGPU[] physicalGPUs = PhysicalGPU.GetPhysicalGPUs();

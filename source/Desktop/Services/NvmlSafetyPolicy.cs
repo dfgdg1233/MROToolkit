@@ -1,6 +1,7 @@
 using System;
 using Microsoft.Win32;
 using MROToolkit;
+using MROToolkit.Gpu;
 
 namespace MROToolkit.Desktop.Services;
 
@@ -12,8 +13,15 @@ internal static class NvmlSafetyPolicy
 {
     internal static void Apply()
     {
-        // 现在 NVIDIA 遥测已改为独立进程 nvidia-smi，不再在 WPF 进程内加载 nvml.dll。
-        // 因此不需要再按机型/显示拓扑停用 NVIDIA 遥测。
+        if (!NvidiaRuntimePolicy.IsEnabled)
+        {
+            // 安全优先：整机所有 NVIDIA 厂商入口默认关闭，主程序不再加载 NVAPI/NVML。
+            // 这是进程级门控；只有显式 opt-in 后才允许上方各边界的真实调用。
+            NvmlHelper.DisableNativeForProcess(NvidiaRuntimePolicy.DisabledReason);
+            Logger.WriteLine("NVIDIA 运行策略：" + NvidiaRuntimePolicy.DisabledReason);
+            return;
+        }
+        Logger.WriteLine("NVIDIA 运行策略：已显式 opt-in；GPU 遥测/调校入口恢复可用。");
     }
 
     private static string ReadBiosValue(string name)

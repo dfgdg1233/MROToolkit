@@ -266,7 +266,6 @@ public static class PluginManager
         private readonly object _ioGate = new object();
         private PluginTuningState? _tuneCache;
         private DateTime _tuneAt = DateTime.MinValue;
-        private int _cpuProbeTicks;
         private DateTime _coProbeAt = DateTime.MinValue;
         private bool _coProbeDirty = true;
         private bool _coCanWrite;
