@@ -1,6 +1,6 @@
 # NVIDIA 写/控制安全边界（默认拒绝）
 
-本分支基于上游 **0.1.1alpha10**（`3dfd6ebf6add`）并保留通用插件宿主/CCXEnhanced v3。NVIDIA 的写/控制路径统一置于进程级安全边界之后，同时保留**受控的只读遥测**。起初默认拒绝覆盖了整个 NVIDIA 栈（包括 nvidia-smi 遥测），实测导致 GPU 压力测试界面把核显的 2 W / 800 MHz 显示成 RTX 4060 的数据；已改为“写默认拒绝、读遥测保留”。没有恢复任何默认写入或调校能力。
+本分支基于上游 **0.1.1alpha11**（`64033fd3aceb`）并保留通用插件宿主/CCXEnhanced v3。NVIDIA 的写/控制路径统一置于进程级安全边界之后，同时保留**受控的只读遥测**。起初默认拒绝覆盖了整个 NVIDIA 栈（包括 nvidia-smi 遥测），实测导致 GPU 压力测试界面把核显的 2 W / 800 MHz 显示成 RTX 4060 的数据；已改为“写默认拒绝、读遥测保留”。没有恢复任何默认写入或调校能力。
 
 ## 默认行为
 
@@ -26,19 +26,19 @@
 - `EcGpuPower` 的联动功耗与直接 nvidia-smi 查询/GPU 功耗写入仍拒绝。
 - 启动的 `NvmlSafetyPolicy` 只记录写策略，不再调用 `DisableNativeForProcess`（否则会误关只读遥测）。
 
-## 采样泵隔离（实机抓栈）
+## 采样泵与热区隔离（alpha11 已合并官方修复）
 
-主采样泵卡死导致 CPU 频率停在 1760 MHz 的根因经 `dotnet-stack` 抓栈确认是 `ThermalZoneSampler.Sample()` 的 PDH 热区查询阻塞并占着 `lhmLock`，不是 NVML。
+实机抓栈曾确认 CPU 频率冻结来自 PDH 热区温度查询阻塞采样泵并占住 `lhmLock`；fork 曾用独立 `IsolatedThermalZoneSampler` 包装隔离。合并 0.1.1alpha11 后采用上游更完整的修复并移除了该重复包装：
 
-- `IsolatedThermalZoneSampler`：把 PDH 查询放到专用后台线程；主泵只读上次结果，绝不等待。8 秒无响应就永久隔离该温度源，不再发请求。
-- 实测 00:30:16 日志出现 `ThermalZoneSampler (PDH) 超过 8000 ms 未返回 ⇒ 已隔离`；之后主日志没有再出现采样泵超时，CPU 频率继续变化到蓝屏前（1634–2237 MHz）。
-- 该修复不阻止另一起独立的 0x9F NVIDIA HD Audio 蓝屏，它解决的是遥测冻结。
+- `ThermalZoneSampler.Sample(waitMs: 0)` 在后台执行 PDH 查询，泵只读已完成的值，永不等待。
+- 同一时刻最多一次查询在途；超时允许放弃旧令牌重发，读取失败/等待新基线时清旧值；统一使用 `UnbiasedTime`，避免睡眠时长计入超时。
+- 主泵 watchdog 不再把 `powercfg` 等后台等待误判为 NVML 卡死；仅在 NVML 实际适用时才隔离它。
+- 实机 00:30 的旧修复已验证泵不冻结；本次采用上游版本，仍需在该机复验频率与温度。
 
 ## 验证
 
 - `tests/NvidiaRuntimePolicyTests.cs`：opt-in 解析、默认写拒绝、功耗上限写入拒绝、NvapiPStates 三入口拒绝、NvidiaGpuControl inert。
-- `tests/IsolatedThermalZoneSamplerTests.cs`：异步发布与超时隔离，共 2 项。
-- 全解 `dotnet build MROToolkit.slnx -c Release -warnaserror`：0 警告 0 错误；xUnit **217/217** 通过（含合并后的 alpha10 新测试）。
+- 全解 `dotnet build MROToolkit.slnx -c Release -warnaserror`：0 警告 0 错误；xUnit **237/237** 通过（含合并后的 alpha11 新测试；旧 fork 独立隔离器的 2 项测试随重复实现一并移除）。
 - `LayerGuard` 仍报告 fork 既有的 PluginManager 直读违规，此分支未新增或放宽基线。
 
 ## 未改变 / 风险
