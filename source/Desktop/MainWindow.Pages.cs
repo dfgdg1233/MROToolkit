@@ -45,7 +45,6 @@ public partial class MainWindow
     private CheckBox ScreenCalibrationToggle = null!;
     private ComboBox ScreenCalibrationOptionsCombo = null!;
     private CheckBox CalibrationStartupSwitch = null!;
-    private CheckBox CalibrationCustomSwitch = null!;
     private ComboBox CalibrationIccCombo = null!;
     private Button ScreenPageEventControl1 = null!;
     private Border ScreenFeaturesCard = null!;
@@ -64,12 +63,15 @@ public partial class MainWindow
 
     private Pages.LightingPageView? _lightingView;
     private ScrollViewer LightingPage = null!;
+    private Border LightingTypeBar = null!;
+    private WrapPanel LightingTypePanel = null!;
     private ToggleButton LightingOffBatteryToggle = null!;
     private WrapPanel LightingIdlePanel = null!;
     private StackPanel LightingCardsGrid = null!;
 
     private Pages.CustomPageView? _customView;
     private Pages.FanPageView? _fanView;
+    private SettingsWindow? _settingsWindow;
 
     private void EnsureHomeView()
     {
@@ -114,7 +116,6 @@ public partial class MainWindow
         ScreenCalibrationToggle = _screenView.ScreenCalibrationToggle;
         ScreenCalibrationOptionsCombo = _screenView.ScreenCalibrationOptionsCombo;
         CalibrationStartupSwitch = _screenView.CalibrationStartupSwitch;
-        CalibrationCustomSwitch = _screenView.CalibrationCustomSwitch;
         CalibrationIccCombo = _screenView.CalibrationIccCombo;
         ScreenPageEventControl1 = _screenView.ScreenPageEventControl1;
         ScreenFeaturesCard = _screenView.ScreenFeaturesCard;
@@ -145,12 +146,24 @@ public partial class MainWindow
         if (_lightingView != null) return;
         _lightingView = new Pages.LightingPageView();
         LightingPage = _lightingView.LightingPage;
+        LightingTypeBar = _lightingView.LightingTypeBar;
+        LightingTypePanel = _lightingView.LightingTypePanel;
         LightingOffBatteryToggle = _lightingView.LightingOffBatteryToggle;
         LightingIdlePanel = _lightingView.LightingIdlePanel;
         LightingCardsGrid = _lightingView.LightingCardsGrid;
         LightingHost.Content = _lightingView;
         BuildLightingCards();
         WireLightingEvents();
+    }
+
+    private void EnsureSettingsView()
+    {
+        if (_settingsWindow != null || _owner == null)
+        {
+            return;
+        }
+        _settingsWindow = new SettingsWindow(_owner, embedded: true);
+        MountWindowContent(_settingsWindow, SettingsHost);
     }
 
     private void EnsureCustomView(string? initialId = null, int? sharedVisualMode = null)
@@ -279,7 +292,6 @@ public partial class MainWindow
     {
         ScreenCalibrationToggle.Click += ScreenCalibrationToggle_Click;
         CalibrationStartupSwitch.Click += CalibrationStartupSwitch_Click;
-        CalibrationCustomSwitch.Click += CalibrationCustomSwitch_Click;
         CalibrationIccCombo.SelectionChanged += CalibrationIccCombo_SelectionChanged;
         ScreenCalibrationOptionsCombo.SelectionChanged += CalibrationOptions_SelectionChanged;
         ScreenPageEventControl1.Click += CalibrationImportIcc_Click;
@@ -451,6 +463,7 @@ public partial class MainWindow
         "custom" => _customView != null,
         "fan" => _fanView != null,
         "switches" => _switchesView != null,
+        "settings" => _settingsWindow != null,
         _ => false
     };
 
@@ -461,7 +474,7 @@ public partial class MainWindow
     {
         long now = Environment.TickCount64;
         long ttl = WidePageCacheSeconds() * 1000L;
-        foreach (string page in new[] { "screen", "lighting", "custom", "fan", "switches" })
+        foreach (string page in new[] { "screen", "lighting", "custom", "fan", "switches", "settings" })
         {
             if (string.Equals(page, _activePage, StringComparison.Ordinal) || !IsPageViewLoaded(page))
             {
@@ -511,7 +524,6 @@ public partial class MainWindow
                 ScreenCalibrationToggle = null!;
                 ScreenCalibrationOptionsCombo = null!;
                 CalibrationStartupSwitch = null!;
-                CalibrationCustomSwitch = null!;
                 CalibrationIccCombo = null!;
                 ScreenPageEventControl1 = null!;
                 ScreenFeaturesCard = null!;
@@ -539,6 +551,10 @@ public partial class MainWindow
                 LightingHost.Content = null;
                 _lightingView = null;
                 LightingPage = null!;
+                LightingTypeBar = null!;
+                LightingTypePanel = null!;
+                _lightingCardsByTopic.Clear();
+                _lightingTypeButtons.Clear();
                 LightingOffBatteryToggle = null!;
                 LightingIdlePanel = null!;
                 LightingCardsGrid = null!;
@@ -567,6 +583,11 @@ public partial class MainWindow
             case "switches":
                 SwitchesHost.Content = null;
                 _switchesView = null;
+                break;
+            case "settings":
+                _settingsWindow?.DisposeEmbedded();
+                SettingsHost.Content = null;
+                _settingsWindow = null;
                 break;
         }
     }

@@ -1,6 +1,6 @@
 # NVIDIA 写/控制安全边界（默认拒绝）
 
-本分支把 NVIDIA 的写/控制路径统一置于进程级安全边界之后，同时保留**受控的只读遥测**。起初默认拒绝覆盖了整个 NVIDIA 栈（包括 nvidia-smi 遥测），实测导致 GPU 压力测试界面把核显的 2 W / 800 MHz 显示成 RTX 4060 的数据；已改为“写默认拒绝、读遥测保留”。没有恢复任何默认写入或调校能力。
+本分支基于上游 **0.1.1alpha10**（`3dfd6ebf6add`）并保留通用插件宿主/CCXEnhanced v3。NVIDIA 的写/控制路径统一置于进程级安全边界之后，同时保留**受控的只读遥测**。起初默认拒绝覆盖了整个 NVIDIA 栈（包括 nvidia-smi 遥测），实测导致 GPU 压力测试界面把核显的 2 W / 800 MHz 显示成 RTX 4060 的数据；已改为“写默认拒绝、读遥测保留”。没有恢复任何默认写入或调校能力。
 
 ## 默认行为
 
@@ -38,7 +38,7 @@
 
 - `tests/NvidiaRuntimePolicyTests.cs`：opt-in 解析、默认写拒绝、功耗上限写入拒绝、NvapiPStates 三入口拒绝、NvidiaGpuControl inert。
 - `tests/IsolatedThermalZoneSamplerTests.cs`：异步发布与超时隔离，共 2 项。
-- 全解 `dotnet build MROToolkit.slnx -c Release -warnaserror`：0 警告 0 错误；xUnit **207/207** 通过。
+- 全解 `dotnet build MROToolkit.slnx -c Release -warnaserror`：0 警告 0 错误；xUnit **217/217** 通过（含合并后的 alpha10 新测试）。
 - `LayerGuard` 仍报告 fork 既有的 PluginManager 直读违规，此分支未新增或放宽基线。
 
 ## 未改变 / 风险

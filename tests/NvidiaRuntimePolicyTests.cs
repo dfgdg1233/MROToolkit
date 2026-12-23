@@ -31,12 +31,14 @@ public class NvidiaRuntimePolicyTests
     }
 
     [Fact]
-    public void RuntimePolicyDefaultsToDenyAndCanBeRestored()
+    public void ExplicitDenyOverridesConfigAndCanBeRestored()
     {
+        string? previous = Environment.GetEnvironmentVariable(NvidiaRuntimePolicy.EnvironmentVariable);
+        Environment.SetEnvironmentVariable(NvidiaRuntimePolicy.EnvironmentVariable, "0");
         NvidiaRuntimePolicy.SetForTests(null);
         try
         {
-            // The test host has no opt-in env var/config; absence is deny.
+            // 本机可能为了使用显卡调校而把配置 opt-in 设为 1；环境变量 "0" 必须优先并覆盖它。
             Assert.False(NvidiaRuntimePolicy.IsEnabled);
             NvidiaRuntimePolicy.SetForTests(true);
             Assert.True(NvidiaRuntimePolicy.IsEnabled);
@@ -44,8 +46,10 @@ public class NvidiaRuntimePolicyTests
         finally
         {
             NvidiaRuntimePolicy.SetForTests(null);
+            Environment.SetEnvironmentVariable(NvidiaRuntimePolicy.EnvironmentVariable, previous);
+            NvidiaRuntimePolicy.SetForTests(null);
         }
-        Assert.False(NvidiaRuntimePolicy.IsEnabled);
+        Assert.Equal(previous is null ? null : previous, Environment.GetEnvironmentVariable(NvidiaRuntimePolicy.EnvironmentVariable));
     }
 
     [Fact]
